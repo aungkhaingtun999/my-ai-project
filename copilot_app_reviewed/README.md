@@ -1,36 +1,37 @@
 # Copilot App — reviewed package
 
-This branch stages the reviewed Copilot POS package and its Neon database target.
+## Neon database provisioned
 
-## Neon database
-- Project: `copilot-app-db`
+- Neon project: `copilot-app-db`
 - Project ID: `withered-haze-48768142`
 - Region: `aws-ap-southeast-1`
 - PostgreSQL: 17
 - Database: `copilot_app`
-- Runtime role: `copilot_app_api`
 - Owner role: `copilot_app_owner`
+- Runtime role: `copilot_app_api`
 
-The runtime connection string and generated JWT secret are deliberately **not committed**. Store them as private environment variables in the hosting service. A local environment file was generated separately for the owner.
+The database contains 11 public tables. Seven tenant-owned tables have both RLS and FORCE RLS enabled. A runtime-role query without tenant context returned zero visible menu rows. Credentials were rotated after accidental disclosure and are not committed to this repository.
 
-## Database baseline
-The initial Cloud API schema is installed. It creates 11 public tables and tenant RLS policies on:
-- menu_categories
-- menu_items
-- dining_tables
-- orders
-- order_items
-- payments
-- audit_events
+## Package layout
 
-RLS and FORCE RLS are enabled on all seven tenant-owned tables. Runtime role access was checked; a query without a tenant context returned zero visible menu rows.
+- `cloud_api/`: Node.js + Express + PostgreSQL SaaS API source, bootstrap script, and deployment docs.
+- `lan_pos/`: Python + SQLite single-host LAN POS source and tests.
+- `maker_checker_extension/`: optional platform-owner Maker/Checker SQL and JavaScript extension. It is preserved separately and is not yet integrated into the API.
 
-## Package status
-The reviewed ZIP is available in the ChatGPT conversation as `copilot_app_reviewed.zip`. This Git branch currently contains this deployment handover only; it does not claim that the full ZIP source has been expanded into this repository.
+## Verification already performed
 
-## Not production-ready
-- Cloud API has not yet been deployed or connected to a hosting service.
-- A platform owner must be bootstrapped once using a strong password (14+ characters); remove bootstrap secrets immediately afterwards.
-- Review and test tenant isolation and the complete API workflow before real tenant data is entered.
-- LAN SQLite POS and Cloud API do not currently synchronize with each other.
-- Maker–Checker extension is preserved separately and is not integrated or migrated.
+- Cloud API JavaScript syntax: `node --check server.js` passed.
+- LAN POS regression: `python lan_pos/tests/verify.py` passed (5-device race, stock guard, idempotent replay, invoice uniqueness, backup integrity, network-path rejection).
+- Neon schema: 11 tables and 7 tenant RLS policies verified.
+- Runtime role: no tenant context exposes no menu rows.
+- GitHub work is on `copilot-app-reviewed-20261223`; original `main` remains unchanged. A pre-work backup branch is retained.
+
+## Important deployment limits
+
+- Cloud API has not yet been deployed to Render or another host.
+- A platform-owner account has not been bootstrapped; use a unique strong password and remove bootstrap secrets immediately after the one-time operation.
+- Do not place database credentials or JWT secrets in GitHub, browser code, or screenshots.
+- LAN SQLite and Cloud API do not currently synchronize. Offline-first LAN transactions are not uploaded to Neon.
+- Maker–Checker is not integrated into the Cloud API; its migration must not be applied until the two-person workflow and separate approver identities are fully tested.
+- The current Cloud API uses email/password login. It does not yet implement the separate platform/tenant login experience, Sign-In ID-only authentication, refunds, mobile payments, or full inventory.
+- Do not use for live customer transactions until full API regression, cross-tenant isolation, TLS deployment, backup/restore, owner MFA, monitoring, and LAN/Cloud sync are implemented and tested.
