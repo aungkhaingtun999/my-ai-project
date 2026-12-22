@@ -173,7 +173,7 @@ def main():
     lock_file=open(str(db_file)+'.host.lock','a+b')
     if os.name=='nt':
         import msvcrt
-        lock_file.seek(0);lock_file.write(b'\\0');lock_file.flush();lock_file.seek(0)
+        lock_file.seek(0);lock_file.write(b'\0');lock_file.flush();lock_file.seek(0)
         try:msvcrt.locking(lock_file.fileno(),msvcrt.LK_NBLCK,1)
         except OSError:raise SystemExit('Host already running for this DB')
     else:
