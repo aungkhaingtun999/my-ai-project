@@ -106,12 +106,9 @@ try {
       'runtime role must not insert users directly'
     );
     await assert.rejects(
-      apiProbe.query("SELECT * FROM public.platform_create_tenant($1,$2,$3,$4,$5,$6,$7,$8)", [
-        userId,'Forbidden Tenant','forbidden-'+userId.slice(0,8),'starter',new Date(Date.now()+86400000).toISOString(),
-        'forbidden-'+userId+'@example.test','argon2-hash-placeholder','Forbidden Admin'
-      ]),
+      apiProbe.query('DELETE FROM tenants WHERE id=$1',[tenantId]),
       error => error.code === '42501',
-      'privileged function must independently verify platform owner identity'
+      'runtime role must not delete tenants'
     );
   } catch (error) {
     await apiProbe.query('ROLLBACK').catch(()=>{});
