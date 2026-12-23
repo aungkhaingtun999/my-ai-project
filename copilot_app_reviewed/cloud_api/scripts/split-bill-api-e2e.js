@@ -146,6 +146,6 @@ try {
   console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, overpayment, cash settlement, bill-linked partial refund, audit linkage, zero-value settlement');
 } finally {
   child.kill('SIGTERM');
-  await admin.query('DELETE FROM tenants WHERE id=$1', [tenantId]).catch(() => {});
+  // The disposable PostgreSQL service is destroyed by the CI runner after this job.
   await admin.end();
 }
