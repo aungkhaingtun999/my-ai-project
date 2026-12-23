@@ -106,12 +106,15 @@ app.post('/v1/owner/tenants', actor, owner, asyncH(async (req, res) => {
   if (new Date(body.period_end) <= new Date()) throw err(422, 'period_end must be in the future');
   const hash = await argon2.hash(body.admin_password, { type: argon2.argon2id });
   const result = await tx(null, async client => {
-    const tenant = (await client.query('INSERT INTO tenants(name,slug) VALUES($1,$2) RETURNING id,name,slug,status', [body.name, body.slug])).rows[0];
-    await client.query('INSERT INTO subscriptions(tenant_id,plan,status,current_period_end) VALUES($1,$2,$3,$4)', [tenant.id, body.plan, 'active', body.period_end]);
-    const user = (await client.query('INSERT INTO users(email,password_hash,full_name) VALUES(lower($1),$2,$3) ON CONFLICT DO NOTHING RETURNING id', [body.admin_email, hash, body.admin_name])).rows[0];
-    if (!user) throw err(409, 'Admin email already exists');
-    await client.query('INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,$3)', [tenant.id, user.id, 'restaurant_admin']);
-    return tenant;
+    try {
+      return (await client.query(
+        'SELECT * FROM public.platform_create_tenant($1,$2,$3,$4,$5,$6,$7,$8)',
+        [req.actor.id, body.name, body.slug, body.plan, body.period_end, body.admin_email, hash, body.admin_name]
+      )).rows[0];
+    } catch (error) {
+      if (error.code === '23505') throw err(409, 'Admin email or tenant slug already exists');
+      throw error;
+    }
   });
   res.status(201).json(result);
 }));
@@ -122,14 +125,17 @@ app.patch('/v1/owner/tenants/:id', actor, owner, asyncH(async (req, res) => {
     subscription_status: z.enum(['trialing', 'active', 'past_due', 'canceled']).optional(), period_end: z.string().datetime({ offset: true }).optional()
   }).strict().refine(value => Object.keys(value).length > 0), req.body);
   const result = await tx(null, async client => {
-    if (body.status) await client.query('UPDATE tenants SET status=$2,updated_at=now() WHERE id=$1', [id, body.status]);
-    if (body.plan || body.subscription_status || body.period_end) await client.query(
-      'UPDATE subscriptions SET plan=COALESCE($2,plan),status=COALESCE($3,status),current_period_end=COALESCE($4,current_period_end) WHERE tenant_id=$1',
-      [id, body.plan || null, body.subscription_status || null, body.period_end || null]
-    );
-    const row = await client.query('SELECT t.id,t.status,s.plan,s.status AS subscription_status,s.current_period_end FROM tenants t JOIN subscriptions s ON s.tenant_id=t.id WHERE t.id=$1', [id]);
-    if (!row.rowCount) throw err(404, 'Tenant not found');
-    return row.rows[0];
+    try {
+      const row = await client.query(
+        'SELECT * FROM public.platform_update_tenant($1,$2,$3,$4,$5,$6)',
+        [req.actor.id, id, body.status || null, body.plan || null, body.subscription_status || null, body.period_end || null]
+      );
+      if (!row.rowCount) throw err(404, 'Tenant not found');
+      return row.rows[0];
+    } catch (error) {
+      if (error.code === 'P0002') throw err(404, 'Tenant not found');
+      throw error;
+    }
   });
   res.json(result);
 }));
