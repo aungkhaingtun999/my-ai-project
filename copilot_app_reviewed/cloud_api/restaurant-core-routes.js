@@ -87,7 +87,11 @@ export function registerRestaurantCoreRoutes(app, deps) {
     const result=await tx(req.tenantId,async c=>{
       const o=(await c.query("SELECT * FROM orders WHERE tenant_id=$1 AND id=$2 AND status IN ('open','held') FOR UPDATE",[req.tenantId,id])).rows[0];if(!o)throw err(404,'Open order not found');
       let totals={subtotal_ks:Number(o.subtotal_ks),discount_ks:Number(o.discount_ks),total_ks:Number(o.total_ks)};
-      if(b.items)totals=await replaceLines(c,req.tenantId,id,b.items,b.discount_ks??Number(o.discount_ks));
+      if(b.items){
+        const sent=await c.query('SELECT 1 FROM kitchen_ticket_items ti JOIN order_items oi ON oi.tenant_id=ti.tenant_id AND oi.id=ti.order_item_id WHERE oi.tenant_id=$1 AND oi.order_id=$2 LIMIT 1',[req.tenantId,id]);
+        if(sent.rowCount)throw err(409,'Items already sent to kitchen cannot be replaced. Add a separate change order in the next release.');
+        totals=await replaceLines(c,req.tenantId,id,b.items,b.discount_ks??Number(o.discount_ks));
+      }
       else if(b.discount_ks!==undefined){if(b.discount_ks>Number(o.subtotal_ks))throw err(422,'Discount exceeds subtotal');totals.discount_ks=b.discount_ks;totals.total_ks=Number(o.subtotal_ks)-b.discount_ks;await c.query('UPDATE orders SET discount_ks=$3,total_ks=$4,updated_at=now() WHERE tenant_id=$1 AND id=$2',[req.tenantId,id,b.discount_ks,totals.total_ks]);}
       if(Object.hasOwn(b,'waiter_id')&&b.waiter_id){const w=await c.query("SELECT 1 FROM memberships WHERE tenant_id=$1 AND user_id=$2 AND active=true AND role='waiter'",[req.tenantId,b.waiter_id]);if(!w.rowCount)throw err(422,'Waiter is not an active tenant member');}
       const row=(await c.query('UPDATE orders SET notes=COALESCE($3,notes),waiter_id=CASE WHEN $4::boolean THEN $5::uuid ELSE waiter_id END,updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING id,status,waiter_id,notes',[req.tenantId,id,b.notes??null,Object.hasOwn(b,'waiter_id'),b.waiter_id??null])).rows[0];
