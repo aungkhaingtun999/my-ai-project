@@ -20,10 +20,12 @@ jobs:
       - name: Check server and browser JavaScript syntax
         run: |
           node --check copilot_app_reviewed/cloud_api/server.js
+          node --check copilot_app_reviewed/cloud_api/restaurant-core-routes.js
           node --check copilot_app_reviewed/cloud_api/bootstrap-owner.js
           node --check copilot_app_reviewed/cloud_api/public/app.js
           node --check copilot_app_reviewed/cloud_api/public/restaurant.js
           node --check copilot_app_reviewed/cloud_api/public/pos.js
+          node --check copilot_app_reviewed/cloud_api/public/floor.js
           node --check copilot_app_reviewed/cloud_api/public/pos-core.js
       - name: Run POS calculation regression tests
         working-directory: copilot_app_reviewed/cloud_api
