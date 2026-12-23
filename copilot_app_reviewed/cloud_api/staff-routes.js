@@ -6,11 +6,7 @@ export function registerStaffRoutes(app, deps) {
 
   app.get(base + '/staff', actor, tenantGuard, ownerOnly, asyncH(async (req, res) => {
     const rows = await tx(req.tenantId, req.actor.id, async c => (await c.query(
-      `SELECT u.id,u.email,u.full_name,m.role,m.active,m.created_at
-       FROM memberships m JOIN users u ON u.id=m.user_id
-       WHERE m.tenant_id=$1 AND m.role IN ('manager','cashier','waiter')
-       ORDER BY m.active DESC,m.created_at,u.email`,
-      [req.tenantId]
+      'SELECT * FROM public.dinecloud_tenant_staff_list()'
     )).rows);
     res.json(rows);
   }));
