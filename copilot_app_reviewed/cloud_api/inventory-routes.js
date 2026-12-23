@@ -7,6 +7,8 @@ export function registerInventoryRoutes(app,deps){
  const qty=z.number().finite().positive().max(1000000000);
  const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
  const round3=value=>Math.round((value+Number.EPSILON)*1000)/1000;
+ const unitInfo={g:{dimension:'mass',factor:1},kg:{dimension:'mass',factor:1000},ml:{dimension:'volume',factor:1},l:{dimension:'volume',factor:1000},pcs:{dimension:'count',factor:1}};
+ const toBase=(quantity,inputUnit,baseUnit)=>{const input=unitInfo[inputUnit],base=unitInfo[baseUnit];if(!input||!base||input.dimension!==base.dimension)throw err(422,'Input unit is incompatible with ingredient base unit');return round3(quantity*input.factor/base.factor);};
  const suppliers=requireRoles('restaurant_admin','manager');
 
  app.get(base+'/inventory/suppliers',actor,tenantGuard,suppliers,asyncH(async(req,res)=>{
@@ -53,7 +55,7 @@ export function registerInventoryRoutes(app,deps){
  }));
  app.post(base+'/inventory/receipts',actor,tenantGuard,managers,asyncH(async(req,res)=>{
   const b=parse(z.object({
-   idempotency_key:uuid,ingredient_id:uuid,supplier_id:uuid.nullable().optional().default(null),batch_code:z.string().trim().min(1).max(100),
+   idempotency_key:uuid,ingredient_id:uuid,supplier_id:uuid.nullable().optional().default(null),batch_code:z.string().trim().min(1).max(100),input_unit:z.enum(['g','kg','ml','l','pcs']).optional(),
    expiry_date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
    quantity:qty,unit_cost_ks:z.number().int().min(0).max(1000000000).default(0)
   }).strict(),req.body);
@@ -65,14 +67,16 @@ export function registerInventoryRoutes(app,deps){
     if(old.rows[0].request_hash!==fingerprint)throw err(409,'Idempotency key reused with different inventory receipt');
     return {...old.rows[0].response_json,duplicate:true};
    }
-   const ingredient=await c.query('SELECT id FROM inventory_ingredients WHERE tenant_id=$1 AND id=$2 AND is_active=true FOR SHARE',[req.tenantId,b.ingredient_id]);
-   if(!ingredient.rowCount)throw err(404,'Active ingredient not found');
+   const ingredient=(await c.query('SELECT id,base_unit FROM inventory_ingredients WHERE tenant_id=$1 AND id=$2 AND is_active=true FOR SHARE',[req.tenantId,b.ingredient_id])).rows[0];
+   if(!ingredient)throw err(404,'Active ingredient not found');
+   const inputUnit=b.input_unit||ingredient.base_unit;
+   const baseQuantity=toBase(b.quantity,inputUnit,ingredient.base_unit);
    if(b.supplier_id){const supplier=await c.query('SELECT id FROM inventory_suppliers WHERE tenant_id=$1 AND id=$2 AND is_active=true FOR SHARE',[req.tenantId,b.supplier_id]);if(!supplier.rowCount)throw err(404,'Active supplier not found');}
    const batch=(await c.query('INSERT INTO inventory_batches(tenant_id,ingredient_id,supplier_id,batch_code,expiry_date,received_quantity,remaining_quantity,unit_cost_ks,created_by) VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8) RETURNING id,ingredient_id,supplier_id,batch_code,expiry_date,received_quantity,remaining_quantity,unit_cost_ks',
-    [req.tenantId,b.ingredient_id,b.supplier_id,b.batch_code,b.expiry_date,b.quantity,b.unit_cost_ks,req.actor.id])).rows[0];
+    [req.tenantId,b.ingredient_id,b.supplier_id,b.batch_code,b.expiry_date,baseQuantity,b.unit_cost_ks,req.actor.id])).rows[0];
    await c.query("INSERT INTO inventory_movements(tenant_id,ingredient_id,batch_id,movement_type,quantity_delta,idempotency_key,actor_id) VALUES($1,$2,$3,'receipt',$4,$5,$6)",
     [req.tenantId,b.ingredient_id,batch.id,b.quantity,b.idempotency_key,req.actor.id]);
-   const response={batch,duplicate:false};
+   const response={batch,input_quantity:b.quantity,input_unit:inputUnit,base_quantity:baseQuantity,base_unit:ingredient.base_unit,duplicate:false};
    await c.query("INSERT INTO inventory_operations(tenant_id,idempotency_key,operation_type,request_hash,response_json) VALUES($1,$2,'receipt',$3,$4)",
     [req.tenantId,b.idempotency_key,fingerprint,JSON.stringify(response)]);
    await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',
@@ -133,16 +137,18 @@ export function registerInventoryRoutes(app,deps){
    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':inventory:'+b.idempotency_key]);
    const old=await c.query('SELECT request_hash,response_json FROM inventory_operations WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key]);
    if(old.rowCount){if(old.rows[0].request_hash!==fingerprint)throw err(409,'Idempotency key reused with different stock adjustment');return {...old.rows[0].response_json,duplicate:true};}
-   const batch=(await c.query('SELECT id,ingredient_id,batch_code,remaining_quantity FROM inventory_batches WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,b.batch_id])).rows[0];
+   const batch=(await c.query('SELECT b.id,b.ingredient_id,b.batch_code,b.remaining_quantity,i.base_unit FROM inventory_batches b JOIN inventory_ingredients i ON i.tenant_id=b.tenant_id AND i.id=b.ingredient_id WHERE b.tenant_id=$1 AND b.id=$2 FOR UPDATE OF b',[req.tenantId,b.batch_id])).rows[0];
    if(!batch)throw err(404,'Inventory batch not found');
-   const delta=b.direction==='increase'?b.quantity:-b.quantity;
-   if(delta<0 && Number(batch.remaining_quantity)<b.quantity)throw err(409,'Adjustment exceeds remaining batch quantity');
+   const inputUnit=b.input_unit||batch.base_unit;
+   const baseQuantity=toBase(b.quantity,inputUnit,batch.base_unit);
+   const delta=b.direction==='increase'?baseQuantity:-baseQuantity;
+   if(delta<0 && Number(batch.remaining_quantity)<baseQuantity)throw err(409,'Adjustment exceeds remaining batch quantity');
    const changed=await c.query('UPDATE inventory_batches SET remaining_quantity=remaining_quantity+$3 WHERE tenant_id=$1 AND id=$2 AND remaining_quantity+$3>=0 RETURNING remaining_quantity',[req.tenantId,b.batch_id,delta]);
    if(changed.rowCount!==1)throw err(409,'Stock balance changed; adjustment rejected');
    const movementType=b.direction==='increase'?'adjustment_in':b.direction==='wastage'?'wastage':'adjustment_out';
    const movement=(await c.query('INSERT INTO inventory_movements(tenant_id,ingredient_id,batch_id,movement_type,quantity_delta,reference_id,idempotency_key,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,ingredient_id,batch_id,movement_type,quantity_delta,created_at',
     [req.tenantId,batch.ingredient_id,b.batch_id,movementType,delta,null,b.idempotency_key,req.actor.id])).rows[0];
-   const response={movement,remaining_quantity:changed.rows[0].remaining_quantity,duplicate:false};
+   const response={movement,input_quantity:b.quantity,input_unit:inputUnit,base_quantity:baseQuantity,base_unit:batch.base_unit,remaining_quantity:changed.rows[0].remaining_quantity,duplicate:false};
    await c.query("INSERT INTO inventory_operations(tenant_id,idempotency_key,operation_type,request_hash,response_json) VALUES($1,$2,'stock.adjust',$3,$4)",[req.tenantId,b.idempotency_key,fingerprint,JSON.stringify(response)]);
    await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',
     [req.tenantId,req.actor.id,'inventory.stock_adjusted',batch.id,JSON.stringify({direction:b.direction,quantity:b.quantity,reason:b.reason,movement_id:movement.id})]);
