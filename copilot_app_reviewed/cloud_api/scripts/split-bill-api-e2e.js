@@ -11,12 +11,14 @@ const apiUrl = process.env.TEST_API_DATABASE_URL;
 const secret = 'ci-only-dinecloud-jwt-secret-32-chars-minimum';
 const tenantId = randomUUID();
 const userId = randomUUID();
+const managerId = randomUUID();
 const tableId = randomUUID();
 const menuId = randomUUID();
 const orderId = randomUUID();
 const orderItemA = randomUUID();
 const orderItemB = randomUUID();
 const token = jwt.sign({}, secret, { algorithm: 'HS256', issuer: 'dinecloud-api', subject: userId, expiresIn: '10m' });
+const managerToken = jwt.sign({}, secret, { algorithm: 'HS256', issuer: 'dinecloud-api', subject: managerId, expiresIn: '10m' });
 const child = spawn(process.execPath, ['server.js'], {
   cwd: new URL('..', import.meta.url),
   env: { ...process.env, DATABASE_URL: apiUrl, JWT_SECRET: secret, PORT: '18991' },
@@ -26,10 +28,10 @@ let logs = '';
 child.stdout.on('data', b => { logs += b.toString(); });
 child.stderr.on('data', b => { logs += b.toString(); });
 
-async function request(path, method = 'GET', body) {
+async function request(path, method = 'GET', body, authToken = token) {
   const response = await fetch('http://127.0.0.1:18991' + path, {
     method,
-    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    headers: { authorization: 'Bearer ' + authToken, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const data = await response.json().catch(() => ({}));
@@ -48,6 +50,8 @@ try {
   await admin.query("INSERT INTO subscriptions(tenant_id,plan,status,current_period_end) VALUES($1,'pro','active',now()+interval '30 days')", [tenantId]);
   await admin.query('INSERT INTO users(id,email,password_hash,full_name) VALUES($1,$2,$3,$4)', [userId, 'ci-' + userId + '@example.test', 'not-used-by-jwt-test', 'CI Manager']);
   await admin.query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'restaurant_admin')", [tenantId,userId]);
+  await admin.query('INSERT INTO users(id,email,password_hash,full_name) VALUES($1,$2,$3,$4)', [managerId, 'manager-' + managerId + '@example.test', 'not-used-by-jwt-test', 'CI Shift Manager']);
+  await admin.query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'manager')", [tenantId,managerId]);
   await admin.query('INSERT INTO dining_tables(id,tenant_id,label) VALUES($1,$2,$3)', [tableId,tenantId,'CI-1']);
   await admin.query('INSERT INTO menu_items(id,tenant_id,name,price_ks) VALUES($1,$2,$3,1000)', [menuId,tenantId,'CI Item']);
   await admin.query(`INSERT INTO orders(id,tenant_id,idempotency_key,created_by,dining_table_id,order_type,status,subtotal_ks,discount_ks,total_ks)
@@ -189,6 +193,22 @@ try {
   const afterCloseMovement=await request(base+'/cash-drawer/movements','POST',{idempotency_key:randomUUID(),movement_type:'cash_in',amount_ks:10,reason:'must fail after close'});
   assert.equal(afterCloseMovement.status,409,'closed shift must reject further movements');
 
+  const varianceShift=await request(base+'/cash-drawer/shifts/open','POST',{opening_cash_ks:100});
+  assert.equal(varianceShift.status,201);
+  const varianceClose=await request(base+'/cash-drawer/shifts/'+varianceShift.data.id+'/close','POST',{counted_cash_ks:90,close_note:'CI variance approval test'});
+  assert.equal(varianceClose.status,200,JSON.stringify(varianceClose.data));
+  assert.equal(varianceClose.data.approval_status,'pending','non-zero shift variance must require manager approval');
+  const selfApproval=await request(base+'/cash-drawer/shifts/'+varianceShift.data.id+'/approve','POST',{approval_note:'self approval should be blocked'});
+  assert.equal(selfApproval.status,403,'cashier cannot approve own variance');
+  const pendingApprovals=await request(base+'/cash-drawer/approvals/pending','GET',undefined,managerToken);
+  assert.equal(pendingApprovals.status,200);
+  assert.ok(pendingApprovals.data.some(x=>x.id===varianceShift.data.id));
+  const approvedVariance=await request(base+'/cash-drawer/shifts/'+varianceShift.data.id+'/approve','POST',{approval_note:'Reviewed CI variance' },managerToken);
+  assert.equal(approvedVariance.status,200,JSON.stringify(approvedVariance.data));
+  assert.equal(approvedVariance.data.approval_status,'approved');
+  const duplicateApproval=await request(base+'/cash-drawer/shifts/'+varianceShift.data.id+'/approve','POST',{approval_note:'duplicate' },managerToken);
+  assert.equal(duplicateApproval.status,409,'approved variance cannot be approved twice');
+
   const audit = await admin.query(`SELECT
     (SELECT count(*) FROM order_bills WHERE tenant_id=$1 AND order_id=$2) AS bills,
     (SELECT count(*) FROM payments WHERE tenant_id=$1 AND order_id=$2 AND bill_id IS NOT NULL) AS linked_payments,
@@ -220,7 +240,7 @@ try {
   assert.deepEqual(zeroSplit.data.bills.map(b => b.status), ['paid','paid']);
   const zeroState = await request(base + '/orders/' + zeroOrderId + '/bills');
   assert.equal(zeroState.data.order.status, 'paid');
-  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, cash settlement, cash shift open/close, cash movements, refund-linked drawer reconciliation, refund limits/idempotency, audit linkage, zero-value settlement');
+  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, cash settlement, cash shift open/close, cash movements, refund-linked drawer reconciliation, variance approval and self-approval guard, refund limits/idempotency, audit linkage, zero-value settlement');
 } finally {
   child.kill('SIGTERM');
   // The disposable PostgreSQL service is destroyed by the CI runner after this job.
