@@ -3,12 +3,13 @@ import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import jwt from 'jsonwebtoken';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHmac } from 'node:crypto';
 
 const { Pool } = pg;
 const admin = new Pool({ connectionString: process.env.TEST_ADMIN_DATABASE_URL });
 const apiUrl = process.env.TEST_API_DATABASE_URL;
 const secret = 'ci-only-dinecloud-jwt-secret-32-chars-minimum';
+const tenantContextSecret = process.env.TENANT_CONTEXT_HMAC_SECRET;
 const tenantId = randomUUID();
 const crossTenantId = randomUUID();
 const crossTenantMenuId = randomUUID();
@@ -27,7 +28,7 @@ const cashierToken = jwt.sign({}, secret, { algorithm: 'HS256', issuer: 'dineclo
 const ownerToken = jwt.sign({}, secret, { algorithm: 'HS256', issuer: 'dinecloud-api', subject: ownerId, expiresIn: '10m' });
 const child = spawn(process.execPath, ['server.js'], {
   cwd: new URL('..', import.meta.url),
-  env: { ...process.env, DATABASE_URL: apiUrl, JWT_SECRET: secret, PORT: '18991' },
+  env: { ...process.env, DATABASE_URL: apiUrl, PLATFORM_DATABASE_URL: process.env.PLATFORM_DATABASE_URL, JWT_SECRET: secret, TENANT_CONTEXT_HMAC_SECRET: tenantContextSecret, PORT: '18991' },
   stdio: ['ignore', 'pipe', 'pipe']
 });
 let logs = '';
@@ -88,19 +89,45 @@ try {
         has_table_privilege(current_user,'public.memberships','UPDATE') AS can_update_memberships,
         has_table_privilege(current_user,'public.audit_events','UPDATE') AS can_update_audit,
         has_table_privilege(current_user,'public.audit_events','DELETE') AS can_delete_audit,
-        has_function_privilege(current_user,'public.dinecloud_create_staff(text,text,text,text)','EXECUTE') AS can_execute_staff_provisioner
+        has_function_privilege(current_user,'public.dinecloud_create_staff(text,text,text,text)','EXECUTE') AS can_execute_staff_provisioner,
+        has_function_privilege(current_user,'public.app_context_claims()','EXECUTE') AS can_verify_context,
+        has_function_privilege(current_user,'public.app_configure_context_secret(text)','EXECUTE') AS can_configure_context_secret
     `);
     assert.deepEqual(privilegeCheck.rows[0], {
       can_insert_users:false,
       can_update_memberships:false,
       can_update_audit:false,
       can_delete_audit:false,
-      can_execute_staff_provisioner:true
+      can_execute_staff_provisioner:true,
+      can_verify_context:true,
+      can_configure_context_secret:false
     },'runtime role must have only the restricted staff provisioning capability and append-only audit access');
     await apiProbe.query('BEGIN');
     await apiProbe.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
+    await apiProbe.query("SELECT set_config('app.actor_id',$1,true)",[userId]);
+    const legacySpoof = await apiProbe.query('SELECT app_tenant_id() AS tenant_id, app_actor_id() AS actor_id');
+    assert.equal(legacySpoof.rows[0].tenant_id,null,'legacy tenant GUC must not establish a trusted tenant context');
+    assert.equal(legacySpoof.rows[0].actor_id,null,'legacy actor GUC must not establish a trusted actor context');
     const isolated = await apiProbe.query('SELECT id FROM menu_items WHERE tenant_id=$1',[crossTenantId]);
-    assert.equal(isolated.rowCount,0,'RLS must hide another tenant menu row even with a direct runtime-role query');
+    assert.equal(isolated.rowCount,0,'RLS must hide another tenant menu row without a signed context');
+    const exp = Math.floor(Date.now()/1000)+60;
+    const payload = tenantId+'.'+userId+'.'+exp;
+    const validContext = payload+'.'+createHmac('sha256',tenantContextSecret).update(payload).digest('hex');
+    await apiProbe.query("SELECT set_config('app.context_token',$1,true)",[validContext]);
+    const ownRows = await apiProbe.query('SELECT id FROM menu_items WHERE tenant_id=$1',[tenantId]);
+    assert.equal(ownRows.rowCount,1,'valid server-signed tenant context must permit only the matching tenant');
+    const otherRows = await apiProbe.query('SELECT id FROM menu_items WHERE tenant_id=$1',[crossTenantId]);
+    assert.equal(otherRows.rowCount,0,'valid context must still isolate other tenants');
+    const forgedPayload = tenantId+'.'+userId+'.'+exp;
+    await apiProbe.query("SELECT set_config('app.context_token',$1,true)",[forgedPayload+'.'+'a'.repeat(64)]);
+    const forgedRows = await apiProbe.query('SELECT id FROM menu_items WHERE tenant_id=$1',[tenantId]);
+    assert.equal(forgedRows.rowCount,0,'forged tenant context signatures must fail closed');
+    const expired = Math.floor(Date.now()/1000)-1;
+    const expiredPayload = tenantId+'.'+userId+'.'+expired;
+    const expiredContext = expiredPayload+'.'+createHmac('sha256',tenantContextSecret).update(expiredPayload).digest('hex');
+    await apiProbe.query("SELECT set_config('app.context_token',$1,true)",[expiredContext]);
+    const expiredRows = await apiProbe.query('SELECT id FROM menu_items WHERE tenant_id=$1',[tenantId]);
+    assert.equal(expiredRows.rowCount,0,'expired tenant context signatures must fail closed');
     await apiProbe.query('ROLLBACK');
 
     await assert.rejects(
@@ -140,6 +167,10 @@ try {
   try {
     const platformRead = await platformProbe.query('SELECT id FROM users WHERE id=$1',[ownerId]);
     assert.equal(platformRead.rowCount,1,'dedicated platform role must retain control-plane reads');
+    const secretUnchanged = await platformProbe.query('SELECT public.app_configure_context_secret($1) AS ok',[tenantContextSecret]);
+    assert.equal(secretUnchanged.rows[0].ok,true,'platform role may confirm the one-time context secret');
+    const secretRotationBlocked = await platformProbe.query('SELECT public.app_configure_context_secret($1) AS ok',['different-ci-secret-value-that-is-at-least-32-bytes']);
+    assert.equal(secretRotationBlocked.rows[0].ok,false,'normal startup must not rotate an existing context secret');
     await assert.rejects(
       platformProbe.query('UPDATE users SET platform_admin=false WHERE id=$1',[ownerId]),
       error => error.code === '42501',
