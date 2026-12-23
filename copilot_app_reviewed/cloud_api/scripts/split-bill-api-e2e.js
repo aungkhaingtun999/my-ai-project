@@ -146,14 +146,6 @@ try {
     admin_password:'CI-only-strong-password-2026'
   },ownerToken);
   assert.equal(createdTenant.status,201,JSON.stringify(createdTenant.data));
-  const updatedTenant = await request('/v1/owner/tenants/'+createdTenant.data.id,'PATCH',{
-    status:'suspended',plan:'pro',subscription_status:'past_due'
-  },ownerToken);
-  assert.equal(updatedTenant.status,200,JSON.stringify(updatedTenant.data));
-  assert.equal(updatedTenant.data.status,'suspended');
-  assert.equal(updatedTenant.data.plan,'pro');
-  assert.equal(updatedTenant.data.subscription_status,'past_due');
-
   // Verify the provisioned Restaurant Owner can authenticate and enter only the new tenant.
   const ownerLogin = await request('/v1/auth/login','POST',{
     email:'provisioned-'+ownerId+'@example.test',
@@ -167,6 +159,14 @@ try {
   assert.equal(ownerWorkspace.status,200,JSON.stringify(ownerWorkspace.data));
   const ownerCrossTenant = await request('/v1/tenants/'+tenantId+'/categories','GET',undefined,ownerLogin.data.access_token);
   assert.equal(ownerCrossTenant.status,403,'new Restaurant Owner must not access a different tenant');
+
+  const updatedTenant = await request('/v1/owner/tenants/'+createdTenant.data.id,'PATCH',{
+    status:'suspended',plan:'pro',subscription_status:'past_due'
+  },ownerToken);
+  assert.equal(updatedTenant.status,200,JSON.stringify(updatedTenant.data));
+  assert.equal(updatedTenant.data.status,'suspended');
+  assert.equal(updatedTenant.data.plan,'pro');
+  assert.equal(updatedTenant.data.subscription_status,'past_due');
 
   const split = await request(base + '/orders/' + orderId + '/bills', 'POST', { bills: [
     { label: 'Guest 1', allocations: [{ order_item_id: orderItemA, quantity: 1 }] },
