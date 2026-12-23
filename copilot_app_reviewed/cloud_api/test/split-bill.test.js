@@ -15,6 +15,7 @@ test('item allocations preserve source quantities and reconcile discount exactly
   );
   assert.deepEqual(plan.map(x=>x.subtotal_ks),[6500,8500]);
   assert.equal(plan.reduce((s,x)=>s+x.discount_ks,0),1000);
+  for(const bill of plan){assert.equal(bill.allocations.reduce((s,x)=>s+x.discount_ks,0),bill.discount_ks);assert.equal(bill.allocations.reduce((s,x)=>s+x.total_ks,0),bill.total_ks);}
   assert.equal(plan.reduce((s,x)=>s+x.total_ks,0),14000);
 });
 test('rejects under-allocation and over-allocation', () => {
