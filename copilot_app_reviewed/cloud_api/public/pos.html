@@ -1,1 +1,26 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#111827"><title>DineCloud · POS</title><link rel="stylesheet" href="/styles.css"></head><body><main><p class="brand">DINECLOUD POINT OF SALE</p><section class="panel"><div class="top"><div><h1>Point of Sale</h1><p id="identity" class="sub">Restaurant workspace</p></div><div class="actions"><a href="/restaurant.html">Back to workspace</a><button id="logout" class="secondary" type="button">Sign out</button></div></div><label for="tenant">Restaurant</label><select id="tenant"></select><p id="status" class="message" role="status" aria-live="polite"></p><div class="section-heading"><h2>Menu</h2><p class="hint">Tap an item to add it to the order.</p></div><div id="menu" class="tenant-fields"></div><div class="section-heading"><h2>Current order</h2></div><div id="cart" class="tenant-list">No items selected.</div><div class="form-grid"><div><label for="orderType">Order type</label><select id="orderType"><option value="dine_in">Dine-in</option><option value="takeaway">Takeaway</option></select></div><div id="tableWrap"><label for="table">Dining table</label><select id="table"></select></div><div><label for="discount">Discount (MMK)</label><input id="discount" type="number" min="0" step="1" value="0"></div><div><label for="received">Cash received (MMK)</label><input id="received" type="number" min="0" step="1" value="0"></div></div><div class="tenant-card"><div class="tenant-heading"><strong>Subtotal</strong><strong id="subtotal">0 MMK</strong></div><div class="tenant-heading"><strong>Total</strong><strong id="total">0 MMK</strong></div><div class="tenant-heading"><strong>Change</strong><strong id="change">0 MMK</strong></div><div class="actions"><button id="checkout" type="button">Complete cash payment</button><button id="clear" class="secondary" type="button">Clear order</button></div></div><p id="receipt" class="message" role="status" aria-live="polite"></p></section><footer>Cash checkout · Tenant-scoped session</footer></main><script src="/pos.js?v=1" defer></script></body></html>
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#111827"><title>DineCloud · POS</title><link rel="stylesheet" href="/styles.css"></head>
+<body><main class="pos-app"><p class="brand">DINECLOUD POINT OF SALE</p><section class="panel">
+<div class="top"><div><h1>Point of Sale</h1><p id="identity" class="sub">Restaurant workspace</p></div><div class="actions"><a href="/restaurant.html">Back to workspace</a><button id="logout" class="secondary" type="button">Sign out</button></div></div>
+<label for="tenant">Restaurant</label><select id="tenant"></select><p id="status" class="message" role="status" aria-live="polite"></p>
+<div class="section-heading"><h2>Menu</h2><p class="hint">Tap an item to add it to the order.</p></div><div id="menu" class="pos-menu-grid"></div>
+<div class="section-heading"><h2>Current order</h2></div><div id="cart" class="tenant-list pos-cart">No items selected.</div>
+<div class="section-heading"><h2>Order details</h2></div>
+<div class="pos-form-grid">
+<div><label for="orderType">Order type</label><select id="orderType"><option value="dine_in">Dine-in</option><option value="takeaway">Takeaway</option></select></div>
+<div id="tableWrap"><label for="table">Dining table</label><select id="table"></select><p class="hint" id="tableHint"></p></div>
+<div><label for="discount">Discount (MMK)</label><input id="discount" type="number" min="0" max="1000000000" step="1" value="0"></div>
+<div><label for="received">Cash received (MMK)</label><input id="received" type="number" min="0" max="1000000000" step="1" value="0"></div>
+</div>
+<div class="tenant-card pos-summary">
+<div class="pos-total-row"><span>Subtotal</span><strong id="subtotal">0 MMK</strong></div>
+<div class="pos-total-row"><span>Discount</span><strong id="discountTotal">0 MMK</strong></div>
+<div class="pos-total-row pos-grand-total"><span>Total</span><strong id="total">0 MMK</strong></div>
+<div class="pos-total-row"><span id="cashLabel">Cash received</span><strong id="receivedTotal">0 MMK</strong></div>
+<div class="pos-total-row"><span>Change</span><strong id="change">0 MMK</strong></div>
+<div class="pos-total-row"><span>Still due</span><strong id="due">0 MMK</strong></div>
+<div class="actions"><button id="checkout" type="button" disabled>Complete cash payment</button><button id="clear" class="secondary" type="button">Clear order</button></div>
+<p id="receipt" class="message" role="status" aria-live="polite"></p>
+</div></section><footer>Cash checkout · Tenant-scoped session</footer></main>
+<script type="module" src="/pos.js?v=2"></script></body></html>
