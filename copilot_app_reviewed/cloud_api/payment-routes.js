@@ -72,12 +72,15 @@ export function registerPaymentRoutes(app, deps) {
     const paymentId=parse(uuid,req.params.paymentId);
     const b=parse(z.object({reference:z.string().trim().max(160).optional()}).strict(),req.body??{});
     const result=await tx(req.tenantId,async c=>{
+      const ref=(await c.query('SELECT id,order_id FROM payments WHERE tenant_id=$1 AND id=$2',[req.tenantId,paymentId])).rows[0];
+      if(!ref)throw err(404,'Payment not found');
+      const order=(await c.query("SELECT id,total_ks,status,dining_table_id FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,ref.order_id])).rows[0];
+      if(!order||!['open','held'].includes(order.status))throw err(409,'Order is not payable');
       const p=(await c.query('SELECT * FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,paymentId])).rows[0];
       if(!p)throw err(404,'Payment not found');
       if(p.status==='confirmed')return {payment:p,duplicate:true};
       if(p.status!=='pending')throw err(409,'Only pending payments can be confirmed');
-      const order=(await c.query("SELECT id,total_ks,status,dining_table_id FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,p.order_id])).rows[0];
-      if(!order||!['open','held'].includes(order.status))throw err(409,'Order is not payable');
+      if(p.order_id!==order.id)throw err(409,'Payment order changed during confirmation');
       const snap=await paymentSnapshot(c,req.tenantId,p.order_id);
       if(Number(p.amount_ks)>Number(snap.due_ks))throw err(409,'Confirmation would overpay this order');
       const payment=(await c.query(`UPDATE payments SET status='confirmed',confirmed_by=$3,confirmed_at=now(),
@@ -115,11 +118,13 @@ export function registerPaymentRoutes(app, deps) {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':refund:'+b.idempotency_key]);
       const duplicate=(await c.query('SELECT id,payment_id,order_id,amount_ks,status,reason,reference FROM payment_refunds WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key])).rows[0];
       if(duplicate){if(duplicate.payment_id!==paymentId)throw err(409,'Refund idempotency key already used for another payment');return {refund:duplicate,duplicate:true};}
-      const p=(await c.query("SELECT id,order_id,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,paymentId])).rows[0];
-      if(!p)throw err(404,'Payment not found');
-      if(p.status!=='confirmed')throw err(409,'Only confirmed payments can be refunded');
-      const order=(await c.query("SELECT id,status FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,p.order_id])).rows[0];
+      const ref=(await c.query('SELECT id,order_id FROM payments WHERE tenant_id=$1 AND id=$2',[req.tenantId,paymentId])).rows[0];
+      if(!ref)throw err(404,'Payment not found');
+      const order=(await c.query("SELECT id,status FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,ref.order_id])).rows[0];
       if(!order||!['paid','refunded'].includes(order.status))throw err(409,'Only paid orders can be refunded');
+      const p=(await c.query("SELECT id,order_id,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,paymentId])).rows[0];
+      if(!p||p.order_id!==order.id)throw err(409,'Payment order changed during refund');
+      if(p.status!=='confirmed')throw err(409,'Only confirmed payments can be refunded');
       const reserved=(await c.query("SELECT COALESCE(SUM(amount_ks),0)::bigint AS amount FROM payment_refunds WHERE tenant_id=$1 AND payment_id=$2 AND status IN ('pending','confirmed')",[req.tenantId,paymentId])).rows[0];
       const refundable=Number(p.amount_ks)-Number(reserved.amount);
       if(!canRefund(b.amount_ks,refundable))throw err(422,'Refund exceeds the unreserved refundable amount');
@@ -136,14 +141,16 @@ export function registerPaymentRoutes(app, deps) {
   app.post(base + '/refunds/:refundId/confirm',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
     const refundId=parse(uuid,req.params.refundId);
     const result=await tx(req.tenantId,async c=>{
+      const ref=(await c.query('SELECT id,order_id,payment_id FROM payment_refunds WHERE tenant_id=$1 AND id=$2',[req.tenantId,refundId])).rows[0];
+      if(!ref)throw err(404,'Refund not found');
+      const order=(await c.query('SELECT id,status FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,ref.order_id])).rows[0];
+      if(!order||!['paid','refunded'].includes(order.status))throw err(409,'Order is not refundable');
+      const payment=(await c.query('SELECT id,order_id,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,ref.payment_id])).rows[0];
+      if(!payment||payment.order_id!==order.id||payment.status!=='confirmed')throw err(409,'Original payment is not confirmed');
       const refund=(await c.query('SELECT * FROM payment_refunds WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,refundId])).rows[0];
       if(!refund)throw err(404,'Refund not found');
       if(refund.status==='confirmed')return {refund,duplicate:true};
       if(refund.status!=='pending')throw err(409,'Only pending refunds can be confirmed');
-      const payment=(await c.query('SELECT id,order_id,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,refund.payment_id])).rows[0];
-      if(!payment||payment.status!=='confirmed')throw err(409,'Original payment is not confirmed');
-      const order=(await c.query('SELECT id,status FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,refund.order_id])).rows[0];
-      if(!order||!['paid','refunded'].includes(order.status))throw err(409,'Order is not refundable');
       const reserved=(await c.query("SELECT COALESCE(SUM(amount_ks),0)::bigint AS amount FROM payment_refunds WHERE tenant_id=$1 AND payment_id=$2 AND status IN ('pending','confirmed')",[req.tenantId,payment.id])).rows[0];
       if(Number(reserved.amount)>Number(payment.amount_ks))throw err(409,'Refund reservations exceed original payment');
       const updated=(await c.query(`UPDATE payment_refunds SET status='confirmed',confirmed_by=$3,confirmed_at=now(),updated_at=now()
