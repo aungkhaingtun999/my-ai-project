@@ -1,72 +1,20 @@
 (() => {
- const $=id=>document.getElementById(id), key='dinecloud_restaurant_session';
- let token=sessionStorage.getItem(key), memberships=[];
- async function api(url,opts={}) {
-  const response=await fetch(url,{...opts,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(opts.headers||{})}});
-  const data=await response.json().catch(()=>({}));
-  if(!response.ok) throw new Error(data.error||'Request failed ('+response.status+')');
-  return data;
- }
- function signOut(message='You have been signed out.') {
-  sessionStorage.removeItem(key);token=null;memberships=[];
-  $('portalPanel').classList.add('hidden');$('loginPanel').classList.remove('hidden');
-  $('password').value='';$('loginMessage').textContent=message;
- }
- function showPortal(){ $('loginPanel').classList.add('hidden');$('portalPanel').classList.remove('hidden'); }
- async function loadWorkspace() {
-  const id=$('tenantSelect').value;
-  const membership=memberships.find(m=>m.tenant_id===id);
-  if(!membership) throw new Error('No membership for this restaurant.');
-  $('tenantName').textContent='Restaurant workspace';
-  $('portalMessage').textContent='Loading workspace…';$('menuList').replaceChildren();
-  const base='/v1/tenants/'+encodeURIComponent(id);
-  try {
-   const [categories,menu,tables,orders]=await Promise.all([
-    api(base+'/categories'),api(base+'/menu'),api(base+'/tables'),api(base+'/orders?limit=10')
-   ]);
-   $('categoryCount').textContent=categories.length;
-   $('menuCount').textContent=menu.length;
-   $('tableCount').textContent=tables.length;
-   $('orderCount').textContent=orders.length;
-   const title=document.createElement('h2');title.textContent='Menu for your restaurant';$('tenantName').textContent='Restaurant workspace';
-   if(!menu.length){$('menuList').textContent='No menu items have been added yet.';}
-   else for(const item of menu){
-    const card=document.createElement('article');card.className='tenant-card';
-    const name=document.createElement('strong');name.textContent=item.name;
-    const price=document.createElement('p');price.textContent=Number(item.price_ks).toLocaleString()+' MMK';
-    const status=document.createElement('span');status.className='pill';status.textContent=item.is_active?'Active':'Inactive';
-    card.append(name,price,status);$('menuList').append(card);
-   }
-   $('portalMessage').textContent='Signed in as '+membership.role+'. Workspace data loaded.';
-  } catch(error) {
-   $('portalMessage').textContent=error.message;
-   if(/authentication|invalid token|account unavailable/i.test(error.message)) signOut('Session expired. Please sign in again.');
-  }
- }
- $('loginForm').addEventListener('submit',async e=>{
-  e.preventDefault();$('loginButton').disabled=true;$('loginMessage').textContent='Signing in…';
-  try {
-   const result=await api('/v1/auth/login',{method:'POST',body:JSON.stringify({email:$('email').value.trim(),password:$('password').value})});
-   if(!result.user||result.user.platform_admin===true) throw new Error('This is a Platform Owner account. Please use the Platform Owner login page.');
-   memberships=(result.memberships||[]).filter(m=>['restaurant_admin','manager','cashier'].includes(m.role));
-   if(!memberships.length) throw new Error('No active restaurant membership was found for this account.');
-   token=result.access_token;sessionStorage.setItem(key,token);
-   $('identity').textContent='Signed in as '+(result.user.name||result.user.email);
-   $('tenantSelect').replaceChildren();
-   for(const m of memberships){const o=document.createElement('option');o.value=m.tenant_id;o.textContent=m.role+' · '+m.tenant_id.slice(0,8);$('tenantSelect').append(o);}
-   $('password').value='';showPortal();await loadWorkspace();
-  } catch(error){signOut(error.message);}
-  finally{$('loginButton').disabled=false;}
- });
- $('tenantSelect').addEventListener('change',()=>loadWorkspace().catch(e=>$('portalMessage').textContent=e.message));
- $('logoutButton').addEventListener('click',()=>signOut());
- if(token){api('/v1/me').then(result=>{
-  if(!result.user||result.user.platform_admin===true) throw new Error('Not a restaurant account');
-  memberships=(result.memberships||[]).filter(m=>['restaurant_admin','manager','cashier'].includes(m.role));
-  if(!memberships.length) throw new Error('No active restaurant membership was found.');
-  $('identity').textContent='Signed in as '+(result.user.full_name||result.user.email);
-  $('tenantSelect').replaceChildren();
-  for(const m of memberships){const o=document.createElement('option');o.value=m.tenant_id;o.textContent=m.role+' · '+m.tenant_id.slice(0,8);$('tenantSelect').append(o);}
-  showPortal();return loadWorkspace();
- }).catch(e=>signOut(e.message));}
+ const $=id=>document.getElementById(id),key='dinecloud_restaurant_session';let token=sessionStorage.getItem(key),memberships=[],currentRole='';
+ async function api(url,opts={}){const response=await fetch(url,{...opts,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(opts.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok){const detail=Array.isArray(data.details)?data.details.map(x=>x.message).join('; '):'';throw new Error([data.error||'Request failed ('+response.status+')',detail].filter(Boolean).join(' — '));}return data;}
+ function signOut(message='You have been signed out.'){sessionStorage.removeItem(key);token=null;memberships=[];currentRole='';$('portalPanel').classList.add('hidden');$('loginPanel').classList.remove('hidden');$('password').value='';$('loginMessage').textContent=message;}
+ function showPortal(){$('loginPanel').classList.add('hidden');$('portalPanel').classList.remove('hidden');}
+ function fillCategories(categories){const select=$('itemCategory');select.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent='Uncategorized';select.append(empty);for(const c of categories){const o=document.createElement('option');o.value=c.id;o.textContent=c.name;select.append(o);}}
+ async function loadWorkspace(){const id=$('tenantSelect').value,membership=memberships.find(m=>m.tenant_id===id);if(!membership)throw new Error('No membership for this restaurant.');currentRole=membership.role;const base='/v1/tenants/'+encodeURIComponent(id);$('portalMessage').textContent='Loading workspace…';$('menuList').replaceChildren();$('categoryList').replaceChildren();$('menuManager').classList.toggle('hidden',!['restaurant_admin','manager'].includes(currentRole));
+ try{const [categories,menu,tables,orders]=await Promise.all([api(base+'/categories'),api(base+'/menu'),api(base+'/tables'),api(base+'/orders?limit=10')]);$('categoryCount').textContent=categories.length;$('menuCount').textContent=menu.length;$('tableCount').textContent=tables.length;$('orderCount').textContent=orders.length;fillCategories(categories);
+ if(!categories.length)$('categoryList').textContent='No categories yet.';else for(const c of categories){const card=document.createElement('article');card.className='tenant-card';card.textContent=c.name;$('categoryList').append(card);}
+ if(!menu.length)$('menuList').textContent='No menu items have been added yet.';else for(const item of menu){const card=document.createElement('article');card.className='tenant-card';const title=document.createElement('strong');title.textContent=item.name;const price=document.createElement('p');price.textContent=Number(item.price_ks).toLocaleString()+' MMK';const status=document.createElement('span');status.className='pill';status.textContent=item.is_active?'Active':'Inactive';card.append(title,price,status);
+ if(['restaurant_admin','manager'].includes(currentRole)){const edit=document.createElement('button');edit.type='button';edit.className='secondary';edit.textContent='Edit';edit.addEventListener('click',async()=>{const name=prompt('Menu item name',item.name);if(name===null)return;const priceText=prompt('Price in MMK',String(item.price_ks));if(priceText===null)return;const n=Number(priceText);if(!name.trim()||!Number.isSafeInteger(n)||n<0||n>1000000000){alert('Enter a valid item name and whole-number MMK price.');return;}try{await api(base+'/menu/'+encodeURIComponent(item.id),{method:'PATCH',body:JSON.stringify({name:name.trim(),price_ks:n})});await loadWorkspace();}catch(e){alert(e.message);}});const toggle=document.createElement('button');toggle.type='button';toggle.className='secondary';toggle.textContent=item.is_active?'Disable':'Enable';toggle.addEventListener('click',async()=>{try{await api(base+'/menu/'+encodeURIComponent(item.id),{method:'PATCH',body:JSON.stringify({is_active:!item.is_active})});await loadWorkspace();}catch(e){alert(e.message);}});const actions=document.createElement('div');actions.className='actions';actions.append(edit,toggle);card.append(actions);}
+ $('menuList').append(card);}
+ $('portalMessage').textContent='Workspace loaded · '+currentRole;
+ }catch(e){$('portalMessage').textContent=e.message;if(/authentication|invalid token|account unavailable/i.test(e.message))signOut('Session expired. Please sign in again.');}}
+ $('categoryForm').addEventListener('submit',async e=>{e.preventDefault();const id=$('tenantSelect').value;$('categoryMessage').textContent='Saving…';try{await api('/v1/tenants/'+encodeURIComponent(id)+'/categories',{method:'POST',body:JSON.stringify({name:$('categoryName').value.trim()})});$('categoryForm').reset();$('categoryMessage').textContent='Category added.';await loadWorkspace();}catch(err){$('categoryMessage').textContent=err.message;}});
+ $('itemForm').addEventListener('submit',async e=>{e.preventDefault();const id=$('tenantSelect').value,price=Number($('itemPrice').value);if(!Number.isSafeInteger(price)||price<0||price>1000000000){$('itemMessage').textContent='Enter a whole-number price in MMK.';return;}$('itemMessage').textContent='Saving…';try{await api('/v1/tenants/'+encodeURIComponent(id)+'/menu',{method:'POST',body:JSON.stringify({name:$('itemName').value.trim(),category_id:$('itemCategory').value||null,price_ks:price,is_active:true})});$('itemForm').reset();$('itemMessage').textContent='Menu item added.';await loadWorkspace();}catch(err){$('itemMessage').textContent=err.message;}});
+ $('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginButton').disabled=true;$('loginMessage').textContent='Signing in…';try{const result=await api('/v1/auth/login',{method:'POST',body:JSON.stringify({email:$('email').value.trim(),password:$('password').value})});if(!result.user||result.user.platform_admin===true)throw new Error('This is a Platform Owner account. Please use Platform Owner login.');memberships=(result.memberships||[]).filter(m=>['restaurant_admin','manager','cashier'].includes(m.role));if(!memberships.length)throw new Error('No active restaurant membership found.');token=result.access_token;sessionStorage.setItem(key,token);$('identity').textContent='Signed in as '+(result.user.name||result.user.email);$('tenantSelect').replaceChildren();for(const m of memberships){const o=document.createElement('option');o.value=m.tenant_id;o.textContent=m.role+' · '+m.tenant_id.slice(0,8);$('tenantSelect').append(o);}$('password').value='';showPortal();await loadWorkspace();}catch(err){signOut(err.message);}finally{$('loginButton').disabled=false;}});
+ $('tenantSelect').addEventListener('change',()=>loadWorkspace().catch(e=>$('portalMessage').textContent=e.message));$('logoutButton').addEventListener('click',()=>signOut());
+ if(token)api('/v1/me').then(result=>{if(!result.user||result.user.platform_admin===true)throw new Error('Not a restaurant account');memberships=(result.memberships||[]).filter(m=>['restaurant_admin','manager','cashier'].includes(m.role));if(!memberships.length)throw new Error('No active restaurant membership found.');$('identity').textContent='Signed in as '+(result.user.full_name||result.user.email);$('tenantSelect').replaceChildren();for(const m of memberships){const o=document.createElement('option');o.value=m.tenant_id;o.textContent=m.role+' · '+m.tenant_id.slice(0,8);$('tenantSelect').append(o);}showPortal();return loadWorkspace();}).catch(e=>signOut(e.message));
 })();
