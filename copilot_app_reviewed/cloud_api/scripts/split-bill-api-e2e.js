@@ -400,10 +400,26 @@ try {
   const stockAfterFailedConsume=await request(ownerBase+'/inventory/stock','GET',undefined,ownerLogin.data.access_token);
   assert.equal(Number(stockAfterFailedConsume.data.find(x=>x.ingredient_id===ingredient.data.id).available_quantity),stockBeforeFailedConsume,
     'failed FEFO consumption must not partially decrement any lot');
+  const adjustmentKey=randomUUID();
+  const adjustmentBody={idempotency_key:adjustmentKey,batch_id:newLot.data.batch.id,direction:'increase',quantity:2,reason:'CI count correction'};
+  const stockIncrease=await request(ownerBase+'/inventory/adjustments','POST',adjustmentBody,ownerLogin.data.access_token);
+  assert.equal(stockIncrease.status,201,JSON.stringify(stockIncrease.data));
+  assert.equal(Number(stockIncrease.data.remaining_quantity),21);
+  const duplicateStockIncrease=await request(ownerBase+'/inventory/adjustments','POST',adjustmentBody,ownerLogin.data.access_token);
+  assert.equal(duplicateStockIncrease.status,200);
+  assert.equal(duplicateStockIncrease.data.duplicate,true);
+  const stockDecrease=await request(ownerBase+'/inventory/adjustments','POST',{idempotency_key:randomUUID(),batch_id:newLot.data.batch.id,direction:'decrease',quantity:1,reason:'CI count correction'},ownerLogin.data.access_token);
+  assert.equal(stockDecrease.status,201,JSON.stringify(stockDecrease.data));
+  const wastage=await request(ownerBase+'/inventory/adjustments','POST',{idempotency_key:randomUUID(),batch_id:newLot.data.batch.id,direction:'wastage',quantity:1,reason:'CI damaged ingredient'},ownerLogin.data.access_token);
+  assert.equal(wastage.status,201,JSON.stringify(wastage.data));
+  assert.equal(Number(wastage.data.remaining_quantity),19);
+  const overAdjustment=await request(ownerBase+'/inventory/adjustments','POST',{idempotency_key:randomUUID(),batch_id:oldLot.data.batch.id,direction:'wastage',quantity:99,reason:'must not overdraw'},ownerLogin.data.access_token);
+  assert.equal(overAdjustment.status,409);
+  const cashierAdjustment=await request(base+'/inventory/adjustments','POST',{idempotency_key:randomUUID(),batch_id:newLot.data.batch.id,direction:'increase',quantity:1,reason:'cashier denied'},cashierToken);
+  assert.equal(cashierAdjustment.status,403);
   const inventoryMovements=await request(ownerBase+'/inventory/movements','GET',undefined,ownerLogin.data.access_token);
   assert.equal(inventoryMovements.status,200);
-  assert.equal(inventoryMovements.data.filter(x=>x.ingredient_id===ingredient.data.id).length,4,
-    'inventory ledger must retain both receipts and both FEFO consumption allocations');
+  assert.equal(inventoryMovements.data.filter(x=>x.ingredient_id===ingredient.data.id).length,7,'ledger retains receipts, FEFO allocations and stock adjustments');
 
 
   const updatedTenant = await request('/v1/owner/tenants/'+createdTenant.data.id,'PATCH',{
