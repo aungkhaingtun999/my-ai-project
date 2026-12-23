@@ -5,10 +5,13 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js",
-    "bootstrap": "node bootstrap-owner.js"
+    "check": "node --check server.js && node --check public/app.js && node --check public/restaurant.js && node --check public/pos.js",
+    "bootstrap": "node bootstrap-owner.js",
+    "test": "node --test test/*.test.js"
   },
-  "engines": {"node": ">=20"},
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "argon2": "^0.41.1",
     "dotenv": "^16.4.7",
