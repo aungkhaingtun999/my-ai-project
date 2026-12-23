@@ -64,6 +64,7 @@ jobs:
       PGPASSWORD: postgres
       TEST_ADMIN_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/dinecloud_test
       TEST_API_DATABASE_URL: postgres://copilot_app_api:api_pass@127.0.0.1:5432/dinecloud_test
+      PLATFORM_DATABASE_URL: postgres://copilot_app_platform_login:platform_pass@127.0.0.1:5432/dinecloud_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -71,8 +72,10 @@ jobs:
           node-version: '22'
       - name: Install API dependencies
         run: npm install --no-audit --no-fund
-      - name: Create restricted runtime role
-        run: psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -c "CREATE ROLE copilot_app_api LOGIN PASSWORD 'api_pass';"
+      - name: Create restricted runtime and platform login roles
+        run: |
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -c "CREATE ROLE copilot_app_api LOGIN PASSWORD 'api_pass';"
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -c "CREATE ROLE copilot_app_platform_login LOGIN PASSWORD 'platform_pass';"
       - name: Apply schema to ephemeral PostgreSQL
         run: |
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f 001_init.sql
@@ -83,5 +86,6 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/006_split_bill_ledger.sql
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/007_cash_drawer_shifts.sql
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/008_control_plane_privilege_hardening.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -c 'GRANT copilot_app_platform TO copilot_app_platform_login;'
       - name: Run real HTTP API flow against PostgreSQL
         run: node scripts/split-bill-api-e2e.js
