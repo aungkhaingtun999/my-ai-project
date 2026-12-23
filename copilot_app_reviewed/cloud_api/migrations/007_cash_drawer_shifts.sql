@@ -47,6 +47,13 @@ CREATE TABLE IF NOT EXISTS cash_drawer_movements (
 CREATE INDEX IF NOT EXISTS cash_drawer_movements_shift_idx
   ON cash_drawer_movements(tenant_id,shift_id,created_at,id);
 
+ALTER TABLE cash_drawer_shifts
+  ADD COLUMN IF NOT EXISTS approval_status text NOT NULL DEFAULT 'not_required'
+    CHECK (approval_status IN ('not_required','pending','approved')),
+  ADD COLUMN IF NOT EXISTS approved_by uuid REFERENCES users(id),
+  ADD COLUMN IF NOT EXISTS approved_at timestamptz,
+  ADD COLUMN IF NOT EXISTS approval_note text NOT NULL DEFAULT '';
+
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS shift_id uuid;
 ALTER TABLE payments ADD CONSTRAINT payments_tenant_shift_fkey
   FOREIGN KEY (tenant_id,shift_id) REFERENCES cash_drawer_shifts(tenant_id,id);
