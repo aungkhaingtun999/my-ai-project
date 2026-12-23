@@ -31,7 +31,7 @@ export function registerCashDrawerRoutes(app, deps) {
   }
 
   app.get(base+'/cash-drawer/current',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const row=(await c.query("SELECT id FROM cash_drawer_shifts WHERE tenant_id=$1 AND cashier_id=$2 AND status='open'",[req.tenantId,req.actor.id])).rows[0];
       return row ? await snapshot(c,req.tenantId,row.id) : null;
     });
@@ -40,7 +40,7 @@ export function registerCashDrawerRoutes(app, deps) {
 
   app.post(base+'/cash-drawer/shifts/open',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
     const b=parse(z.object({opening_cash_ks:money}).strict(),req.body);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const member=(await c.query('SELECT active FROM memberships WHERE tenant_id=$1 AND user_id=$2',[req.tenantId,req.actor.id])).rows[0];
       if(!member?.active)throw err(403,'Active tenant membership required');
       const existing=(await c.query("SELECT id FROM cash_drawer_shifts WHERE tenant_id=$1 AND cashier_id=$2 AND status='open' FOR UPDATE",[req.tenantId,req.actor.id])).rows[0];
@@ -56,7 +56,7 @@ export function registerCashDrawerRoutes(app, deps) {
 
   app.post(base+'/cash-drawer/movements',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
     const b=parse(z.object({idempotency_key:uuid,movement_type:z.enum(['cash_in','cash_out']),amount_ks:money.min(1),reason:z.string().trim().min(2).max(240)}).strict(),req.body);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':cash-movement:'+b.idempotency_key]);
       const duplicate=(await c.query(`SELECT m.id,m.shift_id,m.movement_type,m.amount_ks,m.reason,s.cashier_id
         FROM cash_drawer_movements m JOIN cash_drawer_shifts s ON s.tenant_id=m.tenant_id AND s.id=m.shift_id
@@ -80,7 +80,7 @@ export function registerCashDrawerRoutes(app, deps) {
 
   app.get(base+'/cash-drawer/shifts/:id',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const s=await snapshot(c,req.tenantId,id);
       if(s.cashier_id!==req.actor.id&&!['restaurant_admin','manager'].includes(req.role))throw err(403,'Shift access denied');
       const movements=(await c.query('SELECT id,movement_type,amount_ks,reason,created_at FROM cash_drawer_movements WHERE tenant_id=$1 AND shift_id=$2 ORDER BY created_at,id',[req.tenantId,id])).rows;
@@ -99,7 +99,7 @@ export function registerCashDrawerRoutes(app, deps) {
     }).strict(),req.query);
     if(q.from&&q.to&&q.from>q.to)throw err(422,'From date must not be after To date');
     if(q.cashier_id&&!['restaurant_admin','manager'].includes(req.role))throw err(403,'Manager/admin access required for cashier filtering');
-    const rows=await tx(req.tenantId,async c=>(await c.query(`SELECT s.id,s.cashier_id,u.full_name AS cashier_name,s.opening_cash_ks,
+    const rows=await tx(req.tenantId, req.actor.id, async c=>(await c.query(`SELECT s.id,s.cashier_id,u.full_name AS cashier_name,s.opening_cash_ks,
       s.expected_cash_ks,s.counted_cash_ks,s.variance_ks,s.opened_at,s.closed_at,s.close_note,
       s.approval_status,s.approved_at,au.full_name AS approver_name
       FROM cash_drawer_shifts s
@@ -118,7 +118,7 @@ export function registerCashDrawerRoutes(app, deps) {
   // Printable Z-Report: immutable closed-shift totals plus its cash movement ledger.
   app.get(base+'/cash-drawer/shifts/:id/z-report',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id);
-    const report=await tx(req.tenantId,async c=>{
+    const report=await tx(req.tenantId, req.actor.id, async c=>{
       const s=await snapshot(c,req.tenantId,id);
       if(s.status!=='closed')throw err(409,'Z-Report is available only after shift closure');
       if(s.cashier_id!==req.actor.id&&!['restaurant_admin','manager'].includes(req.role))throw err(403,'Shift report access denied');
@@ -139,7 +139,7 @@ export function registerCashDrawerRoutes(app, deps) {
   }));
 
   app.get(base+'/cash-drawer/approvals/pending',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
-    const rows=await tx(req.tenantId,async c=>(await c.query(`SELECT s.id,s.cashier_id,u.full_name AS cashier_name,s.opening_cash_ks,s.expected_cash_ks,
+    const rows=await tx(req.tenantId, req.actor.id, async c=>(await c.query(`SELECT s.id,s.cashier_id,u.full_name AS cashier_name,s.opening_cash_ks,s.expected_cash_ks,
       s.counted_cash_ks,s.variance_ks,s.closed_at,s.close_note
       FROM cash_drawer_shifts s JOIN users u ON u.id=s.cashier_id
       WHERE s.tenant_id=$1 AND s.status='closed' AND s.approval_status='pending'
@@ -150,7 +150,7 @@ export function registerCashDrawerRoutes(app, deps) {
   app.post(base+'/cash-drawer/shifts/:id/approve',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id);
     const b=parse(z.object({approval_note:z.string().trim().max(500).default('')}).strict(),req.body??{});
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const shift=(await c.query('SELECT id,cashier_id,status,approval_status,variance_ks FROM cash_drawer_shifts WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,id])).rows[0];
       if(!shift)throw err(404,'Cashier shift not found');
       if(shift.cashier_id===req.actor.id)throw err(403,'A different manager must approve this shift variance');
@@ -170,7 +170,7 @@ export function registerCashDrawerRoutes(app, deps) {
   app.post(base+'/cash-drawer/shifts/:id/close',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id);
     const b=parse(z.object({counted_cash_ks:money,close_note:z.string().trim().max(500).default('')}).strict(),req.body);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const s=await snapshot(c,req.tenantId,id,true);
       if(s.cashier_id!==req.actor.id&&!['restaurant_admin','manager'].includes(req.role))throw err(403,'Shift close access denied');
       if(s.status==='closed')return {...s,duplicate:true};
