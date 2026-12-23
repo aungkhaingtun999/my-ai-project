@@ -23,7 +23,7 @@ export function registerPaymentRoutes(app, deps) {
   }
 
   app.get(base + '/orders/paid', actor, tenantGuard, managerRoles, asyncH(async(req,res)=>{
-    const rows=await tx(req.tenantId,async c=>(await c.query(`SELECT id,order_number,status,total_ks,closed_at,created_at
+    const rows=await tx(req.tenantId, req.actor.id, async c=>(await c.query(`SELECT id,order_number,status,total_ks,closed_at,created_at
       FROM orders WHERE tenant_id=$1 AND status IN ('paid','refunded')
       ORDER BY closed_at DESC NULLS LAST,created_at DESC LIMIT 100`,[req.tenantId])).rows);
     res.json(rows);
@@ -31,7 +31,7 @@ export function registerPaymentRoutes(app, deps) {
 
   app.get(base + '/orders/:id/payments', actor, tenantGuard, paymentRoles, asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const order=await paymentSnapshot(c,req.tenantId,id);
       if(!order)throw err(404,'Order not found');
       const payments=(await c.query(`SELECT id,bill_id,method,amount_ks,received_ks,status,reference,created_at,confirmed_at
@@ -50,7 +50,7 @@ export function registerPaymentRoutes(app, deps) {
       if(v.method!=='cash'&&v.received_ks!==v.amount_ks)ctx.addIssue({code:'custom',path:['received_ks'],message:'Non-cash received amount must equal payment amount'});
       if(v.method!=='cash'&&!v.reference)ctx.addIssue({code:'custom',path:['reference'],message:'Reference is required for digital/card/bank payments'});
     }),req.body);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':payment:'+b.idempotency_key]);
       const duplicate=await c.query('SELECT id,order_id,method,amount_ks,received_ks,status,reference FROM payments WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key]);
       if(duplicate.rowCount){if(duplicate.rows[0].order_id!==id)throw err(409,'Idempotency key already used for another order');return {payment:duplicate.rows[0],duplicate:true,order:await paymentSnapshot(c,req.tenantId,id)};}
@@ -82,7 +82,7 @@ export function registerPaymentRoutes(app, deps) {
   app.post(base + '/payments/:paymentId/confirm',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
     const paymentId=parse(uuid,req.params.paymentId);
     const b=parse(z.object({reference:z.string().trim().max(160).optional()}).strict(),req.body??{});
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const ref=(await c.query('SELECT id,order_id,bill_id FROM payments WHERE tenant_id=$1 AND id=$2',[req.tenantId,paymentId])).rows[0];
       if(!ref)throw err(404,'Payment not found');
       if(ref.bill_id)throw err(409,'This is a split-bill payment; use the bill payment confirmation endpoint');
@@ -116,7 +116,7 @@ export function registerPaymentRoutes(app, deps) {
   app.post(base + '/payments/:paymentId/fail',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
     const paymentId=parse(uuid,req.params.paymentId);
     const b=parse(z.object({reason:z.string().trim().min(3).max(240)}).strict(),req.body);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const p=(await c.query("UPDATE payments SET status='failed',updated_at=now() WHERE tenant_id=$1 AND id=$2 AND status='pending' RETURNING id,order_id,method,amount_ks,status",[req.tenantId,paymentId])).rows[0];
       if(!p){const old=(await c.query('SELECT id,status,order_id,method,amount_ks FROM payments WHERE tenant_id=$1 AND id=$2',[req.tenantId,paymentId])).rows[0];if(!old)throw err(404,'Payment not found');if(old.status!=='failed')throw err(409,'Only pending payments can be marked failed');return old;}
       await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'payment.failed',p.order_id,JSON.stringify({payment_id:paymentId,reason:b.reason})]);
@@ -128,7 +128,7 @@ export function registerPaymentRoutes(app, deps) {
   app.post(base + '/payments/:paymentId/refunds',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
     const paymentId=parse(uuid,req.params.paymentId);
     const b=parse(z.object({idempotency_key:uuid,amount_ks:money.min(1),reason:z.string().trim().min(3).max(240),reference:z.string().trim().max(160).default('')}).strict(),req.body);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':refund:'+b.idempotency_key]);
       const duplicate=(await c.query('SELECT id,payment_id,order_id,bill_id,amount_ks,status,reason,reference FROM payment_refunds WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key])).rows[0];
       if(duplicate){if(duplicate.payment_id!==paymentId)throw err(409,'Refund idempotency key already used for another payment');return {refund:duplicate,duplicate:true};}
@@ -154,7 +154,7 @@ export function registerPaymentRoutes(app, deps) {
 
   app.post(base + '/refunds/:refundId/confirm',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
     const refundId=parse(uuid,req.params.refundId);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const ref=(await c.query('SELECT id,order_id,payment_id,bill_id FROM payment_refunds WHERE tenant_id=$1 AND id=$2',[req.tenantId,refundId])).rows[0];
       if(!ref)throw err(404,'Refund not found');
       const order=(await c.query('SELECT id,status FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,ref.order_id])).rows[0];
