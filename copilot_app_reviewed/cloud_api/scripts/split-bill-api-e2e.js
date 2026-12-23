@@ -12,6 +12,7 @@ const secret = 'ci-only-dinecloud-jwt-secret-32-chars-minimum';
 const tenantId = randomUUID();
 const userId = randomUUID();
 const managerId = randomUUID();
+const cashierId = randomUUID();
 const tableId = randomUUID();
 const menuId = randomUUID();
 const orderId = randomUUID();
@@ -19,6 +20,7 @@ const orderItemA = randomUUID();
 const orderItemB = randomUUID();
 const token = jwt.sign({}, secret, { algorithm: 'HS256', issuer: 'dinecloud-api', subject: userId, expiresIn: '10m' });
 const managerToken = jwt.sign({}, secret, { algorithm: 'HS256', issuer: 'dinecloud-api', subject: managerId, expiresIn: '10m' });
+const cashierToken = jwt.sign({}, secret, { algorithm: 'HS256', issuer: 'dinecloud-api', subject: cashierId, expiresIn: '10m' });
 const child = spawn(process.execPath, ['server.js'], {
   cwd: new URL('..', import.meta.url),
   env: { ...process.env, DATABASE_URL: apiUrl, JWT_SECRET: secret, PORT: '18991' },
@@ -52,6 +54,8 @@ try {
   await admin.query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'restaurant_admin')", [tenantId,userId]);
   await admin.query('INSERT INTO users(id,email,password_hash,full_name) VALUES($1,$2,$3,$4)', [managerId, 'manager-' + managerId + '@example.test', 'not-used-by-jwt-test', 'CI Shift Manager']);
   await admin.query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'manager')", [tenantId,managerId]);
+  await admin.query('INSERT INTO users(id,email,password_hash,full_name) VALUES($1,$2,$3,$4)', [cashierId, 'cashier-' + cashierId + '@example.test', 'not-used-by-jwt-test', 'CI Cashier']);
+  await admin.query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'cashier')", [tenantId,cashierId]);
   await admin.query('INSERT INTO dining_tables(id,tenant_id,label) VALUES($1,$2,$3)', [tableId,tenantId,'CI-1']);
   await admin.query('INSERT INTO menu_items(id,tenant_id,name,price_ks) VALUES($1,$2,$3,1000)', [menuId,tenantId,'CI Item']);
   await admin.query(`INSERT INTO orders(id,tenant_id,idempotency_key,created_by,dining_table_id,order_type,status,subtotal_ks,discount_ks,total_ks)
@@ -194,7 +198,7 @@ try {
   const shiftHistory=await request(base+'/cash-drawer/shifts?from='+reportDate+'&to='+reportDate);
   assert.equal(shiftHistory.status,200,JSON.stringify(shiftHistory.data));
   assert.ok(shiftHistory.data.shifts.some(x=>x.id===shiftId),'cashier history must include the closed shift');
-  const cashierFilterDenied=await request(base+'/cash-drawer/shifts?cashier_id='+userId);
+  const cashierFilterDenied=await request(base+'/cash-drawer/shifts?cashier_id='+userId, 'GET', undefined, cashierToken);
   assert.equal(cashierFilterDenied.status,403,'cashier cannot enumerate another cashier by filter');
   const zReport=await request(base+'/cash-drawer/shifts/'+shiftId+'/z-report');
   assert.equal(zReport.status,200,JSON.stringify(zReport.data));
