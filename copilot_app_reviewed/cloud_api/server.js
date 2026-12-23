@@ -98,6 +98,15 @@ const requireRoles = (...roles) => (req, res, next) => roles.includes(req.role) 
 const base = '/v1/tenants/:tenantId';
 
 app.get('/health', asyncH(async (_req, res) => { await pool.query('SELECT 1'); res.json({ ok: true }); }));
+app.get('/ready', asyncH(async (_req, res) => {
+  if (!platformPool) return res.status(503).json({ ready: false, dependencies: { database: 'unknown', platform_database: 'not_configured' } });
+  try {
+    await Promise.all([pool.query('SELECT 1'), platformPool.query('SELECT 1')]);
+    return res.json({ ready: true, dependencies: { database: 'ok', platform_database: 'ok' } });
+  } catch {
+    return res.status(503).json({ ready: false, dependencies: { database: 'unavailable', platform_database: 'unavailable' } });
+  }
+}));
 app.post('/v1/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false }), asyncH(async (req, res) => {
   const body = parse(z.object({ email: z.string().email().max(254), password: z.string().min(1).max(1000) }).strict(), req.body);
   const result = await pool.query('SELECT id,email,full_name,password_hash,platform_admin,disabled FROM users WHERE lower(email)=lower($1)', [body.email]);
