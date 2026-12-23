@@ -4,14 +4,14 @@ export function registerKitchenRoutes(app,deps){
  const staff=requireRoles('restaurant_admin','manager','cashier','waiter');
  const kitchen=requireRoles('restaurant_admin','manager','cashier','waiter');
  app.get(base+'/kitchen/stations',actor,tenantGuard,asyncH(async(req,res)=>{
-  const rows=await tx(req.tenantId,async c=>(await c.query('SELECT id,name,sort_order,is_active FROM kitchen_stations WHERE tenant_id=$1 ORDER BY sort_order,name',[req.tenantId])).rows);res.json(rows);
+  const rows=await tx(req.tenantId, req.actor.id, async c=>(await c.query('SELECT id,name,sort_order,is_active FROM kitchen_stations WHERE tenant_id=$1 ORDER BY sort_order,name',[req.tenantId])).rows);res.json(rows);
  }));
  app.post(base+'/kitchen/stations',actor,tenantGuard,requireRoles('restaurant_admin','manager'),asyncH(async(req,res)=>{
   const b=parse(z.object({name:z.string().trim().min(1).max(80),sort_order:z.number().int().min(-10000).max(10000).default(0)}).strict(),req.body);
-  const row=await tx(req.tenantId,async c=>(await c.query('INSERT INTO kitchen_stations(tenant_id,name,sort_order) VALUES($1,$2,$3) RETURNING id,name,sort_order,is_active',[req.tenantId,b.name,b.sort_order])).rows[0]);res.status(201).json(row);
+  const row=await tx(req.tenantId, req.actor.id, async c=>(await c.query('INSERT INTO kitchen_stations(tenant_id,name,sort_order) VALUES($1,$2,$3) RETURNING id,name,sort_order,is_active',[req.tenantId,b.name,b.sort_order])).rows[0]);res.status(201).json(row);
  }));
  app.get(base+'/kitchen/board',actor,tenantGuard,staff,asyncH(async(req,res)=>{
-  const rows=await tx(req.tenantId,async c=>(await c.query(`SELECT ti.id AS ticket_item_id,ti.item_name,ti.quantity,ti.notes,ti.status AS item_status,ti.queued_at,ti.started_at,ti.ready_at,
+  const rows=await tx(req.tenantId, req.actor.id, async c=>(await c.query(`SELECT ti.id AS ticket_item_id,ti.item_name,ti.quantity,ti.notes,ti.status AS item_status,ti.queued_at,ti.started_at,ti.ready_at,
     t.id AS ticket_id,t.ticket_number,t.status AS ticket_status,t.sent_at,o.id AS order_id,o.order_number,o.order_type,dt.label AS table_label,
     ks.id AS station_id,ks.name AS station_name
     FROM kitchen_ticket_items ti JOIN kitchen_tickets t ON t.tenant_id=ti.tenant_id AND t.id=ti.ticket_id
@@ -23,7 +23,7 @@ export function registerKitchenRoutes(app,deps){
  }));
  app.post(base+'/orders/:id/send-kitchen',actor,tenantGuard,requireRoles('restaurant_admin','manager','cashier','waiter'),asyncH(async(req,res)=>{
   const id=parse(uuid,req.params.id),b=parse(z.object({station_id:uuid.nullable().optional(),notes:z.string().max(500).default('')}).strict(),req.body);
-  const result=await tx(req.tenantId,async c=>{
+  const result=await tx(req.tenantId, req.actor.id, async c=>{
    const o=(await c.query("SELECT id,order_number,status FROM orders WHERE tenant_id=$1 AND id=$2 AND status IN ('open','held') FOR UPDATE",[req.tenantId,id])).rows[0];if(!o)throw err(409,'Only an open order can be sent to kitchen');
    if(b.station_id){const st=await c.query('SELECT id FROM kitchen_stations WHERE tenant_id=$1 AND id=$2 AND is_active=true',[req.tenantId,b.station_id]);if(!st.rowCount)throw err(422,'Invalid kitchen station');}
    const items=(await c.query(`SELECT oi.id,oi.name_snapshot,oi.quantity FROM order_items oi
@@ -39,7 +39,7 @@ export function registerKitchenRoutes(app,deps){
  }));
  app.patch(base+'/kitchen/items/:id/status',actor,tenantGuard,kitchen,asyncH(async(req,res)=>{
   const id=parse(uuid,req.params.id),b=parse(z.object({status:z.enum(['queued','preparing','ready','served','cancelled'])}).strict(),req.body);
-  const row=await tx(req.tenantId,async c=>{
+  const row=await tx(req.tenantId, req.actor.id, async c=>{
    const old=(await c.query('SELECT id,ticket_id,status FROM kitchen_ticket_items WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,id])).rows[0];if(!old)throw err(404,'Kitchen item not found');
    const allowed={queued:['preparing','cancelled'],preparing:['ready','cancelled'],ready:['served','preparing'],served:[],cancelled:[]};
    if(old.status!==b.status&&!allowed[old.status].includes(b.status))throw err(409,'Invalid kitchen status transition');
