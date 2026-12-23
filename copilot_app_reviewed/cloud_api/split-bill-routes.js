@@ -43,7 +43,7 @@ export function registerSplitBillRoutes(app, deps) {
       }).strict()).min(1)}).strict()).min(2).max(100)
     }).strict(),req.body);
     const result=await tx(req.tenantId,async c=>{
-      const order=(await c.query(`SELECT id,total_ks,discount_ks,status FROM orders
+      const order=(await c.query(`SELECT id,total_ks,discount_ks,status,dining_table_id FROM orders
         WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,[req.tenantId,orderId])).rows[0];
       if(!order)throw err(404,'Order not found');
       if(!['open','held'].includes(order.status))throw err(409,'Only open or held orders can be split');
@@ -59,9 +59,9 @@ export function registerSplitBillRoutes(app, deps) {
       const created=[];
       for(let i=0;i<plan.length;i++){
         const bill=plan[i];
-        const row=(await c.query(`INSERT INTO order_bills(tenant_id,order_id,bill_number,label,subtotal_ks,discount_ks,total_ks,created_by)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-          RETURNING id,bill_number,label,status,subtotal_ks,discount_ks,total_ks`,
+        const row=(await c.query(`INSERT INTO order_bills(tenant_id,order_id,bill_number,label,subtotal_ks,discount_ks,total_ks,created_by,status,paid_at)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $7=0 THEN 'paid' ELSE 'open' END,CASE WHEN $7=0 THEN now() ELSE NULL END)
+          RETURNING id,bill_number,label,status,subtotal_ks,discount_ks,total_ks,paid_at`,
           [req.tenantId,orderId,i+1,bill.label,bill.subtotal_ks,bill.discount_ks,bill.total_ks,req.actor.id])).rows[0];
         for(const item of bill.allocations){
           await c.query(`INSERT INTO order_bill_items(tenant_id,bill_id,order_id,order_item_id,quantity,unit_price_ks,subtotal_ks,discount_ks,total_ks)
@@ -69,6 +69,10 @@ export function registerSplitBillRoutes(app, deps) {
             [req.tenantId,row.id,orderId,item.order_item_id,item.quantity,item.unit_price_ks,item.subtotal_ks,item.discount_ks,item.total_ks]);
         }
         created.push(row);
+      }
+      if(Number(order.total_ks)===0){
+        await c.query(`UPDATE orders SET status='paid',closed_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2`,[req.tenantId,orderId]);
+        if(order.dining_table_id)await c.query(`UPDATE dining_tables SET table_status='free' WHERE tenant_id=$1 AND id=$2`,[req.tenantId,order.dining_table_id]);
       }
       await c.query(`INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details)
         VALUES($1,$2,'order.split_bills_created',$3,$4)`,
