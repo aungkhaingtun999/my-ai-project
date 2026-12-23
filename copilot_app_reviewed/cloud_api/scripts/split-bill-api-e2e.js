@@ -190,6 +190,28 @@ try {
   const duplicateClose=await request(base+'/cash-drawer/shifts/'+shiftId+'/close','POST',{counted_cash_ks:5000,close_note:'duplicate close'});
   assert.equal(duplicateClose.status,200);
   assert.equal(duplicateClose.data.duplicate,true,'shift close must be idempotent');
+  const reportDate=new Date().toISOString().slice(0,10);
+  const shiftHistory=await request(base+'/cash-drawer/shifts?from='+reportDate+'&to='+reportDate);
+  assert.equal(shiftHistory.status,200,JSON.stringify(shiftHistory.data));
+  assert.ok(shiftHistory.data.shifts.some(x=>x.id===shiftId),'cashier history must include the closed shift');
+  const cashierFilterDenied=await request(base+'/cash-drawer/shifts?cashier_id='+userId);
+  assert.equal(cashierFilterDenied.status,403,'cashier cannot enumerate another cashier by filter');
+  const zReport=await request(base+'/cash-drawer/shifts/'+shiftId+'/z-report');
+  assert.equal(zReport.status,200,JSON.stringify(zReport.data));
+  assert.equal(zReport.data.report_type,'Z-REPORT');
+  assert.equal(Number(zReport.data.cash_sales_ks),2000);
+  assert.equal(Number(zReport.data.cash_refunds_ks),2000);
+  assert.equal(Number(zReport.data.cash_in_ks),300);
+  assert.equal(Number(zReport.data.cash_out_ks),100);
+  assert.equal(Number(zReport.data.expected_cash_ks),5200);
+  assert.equal(zReport.data.movements.length,2,'Z-report must include cash-in/out ledger rows');
+  const managerHistory=await request(base+'/cash-drawer/shifts?from='+reportDate+'&to='+reportDate, 'GET', undefined, managerToken);
+  assert.equal(managerHistory.status,200,'manager can inspect tenant shift history');
+  assert.ok(managerHistory.data.shifts.some(x=>x.id===shiftId));
+  const futureHistory=await request(base+'/cash-drawer/shifts?from=2099-01-01');
+  assert.equal(futureHistory.status,200);
+  assert.equal(futureHistory.data.shifts.length,0,'date filters must exclude shifts outside the requested range');
+
   const afterCloseMovement=await request(base+'/cash-drawer/movements','POST',{idempotency_key:randomUUID(),movement_type:'cash_in',amount_ks:10,reason:'must fail after close'});
   assert.equal(afterCloseMovement.status,409,'closed shift must reject further movements');
 
@@ -275,7 +297,7 @@ try {
   assert.deepEqual(zeroSplit.data.bills.map(b => b.status), ['paid','paid']);
   const zeroState = await request(base + '/orders/' + zeroOrderId + '/bills');
   assert.equal(zeroState.data.order.status, 'paid');
-  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, cash settlement, cash shift open/close, cash movements, refund-linked drawer reconciliation, variance approval and self-approval guard, standard/split/legacy/one-shot cash checkout linkage, refund limits/idempotency, audit linkage, zero-value settlement');
+  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, cash settlement, cash shift open/close, tenant-scoped shift history, Z-report and date filtering, cash movements, refund-linked drawer reconciliation, variance approval and self-approval guard, standard/split/legacy/one-shot cash checkout linkage, refund limits/idempotency, audit linkage, zero-value settlement');
 } finally {
   child.kill('SIGTERM');
   // The disposable PostgreSQL service is destroyed by the CI runner after this job.
