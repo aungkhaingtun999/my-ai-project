@@ -25,9 +25,21 @@
   <section id="dashboardPanel" class="panel hidden">
     <div class="top"><div><h1>Tenant overview</h1><p class="sub">Platform administration</p></div><button id="logoutButton" class="secondary" type="button">Sign out</button></div>
     <p id="identity" class="sub"></p>
-    <div class="top"><strong>Registered tenants</strong><button id="refreshButton" class="secondary" type="button">Refresh</button></div>
+    <div class="section-heading"><div><h2>Register a tenant</h2><p class="hint">Create a restaurant workspace and its first Restaurant Owner account.</p></div></div>
+    <form id="createTenantForm" class="form-grid">
+      <div><label for="tenantName">Restaurant / Tenant name</label><input id="tenantName" maxlength="160" required placeholder="Example: Golden Spoon"></div>
+      <div><label for="tenantSlug">Tenant slug</label><input id="tenantSlug" maxlength="63" pattern="[a-z0-9][a-z0-9-]{2,62}" required placeholder="golden-spoon"></div>
+      <div><label for="tenantPlan">Plan</label><select id="tenantPlan" required><option value="starter">Starter</option><option value="pro">Pro</option><option value="enterprise">Enterprise</option></select></div>
+      <div><label for="periodEnd">Subscription expiry date</label><input id="periodEnd" type="date" required></div>
+      <div><label for="adminName">Restaurant Owner name</label><input id="adminName" maxlength="160" required></div>
+      <div><label for="adminEmail">Restaurant Owner email</label><input id="adminEmail" type="email" maxlength="254" required></div>
+      <div class="full"><label for="adminPassword">Temporary password for Restaurant Owner (minimum 14 characters)</label><input id="adminPassword" type="password" minlength="14" maxlength="200" autocomplete="new-password" required><p class="hint">Share this password securely with the owner. It is not sent by email.</p></div>
+      <div class="full actions"><button id="createTenantButton" type="submit">Create tenant</button></div>
+      <p id="createTenantMessage" class="message full" role="status" aria-live="polite"></p>
+    </form>
+    <div class="section-heading top"><div><h2>Registered tenants</h2><p class="hint">Review tenant status, plan and subscription.</p></div><button id="refreshButton" class="secondary" type="button">Refresh</button></div>
     <p id="dashboardMessage" class="message" role="status" aria-live="polite"></p>
-    <div class="table-scroll"><table><thead><tr><th>Tenant</th><th>Slug</th><th>Status</th><th>Plan</th></tr></thead><tbody id="tenantRows"></tbody></table></div>
+    <div id="tenantList" class="tenant-list"></div>
   </section>
   <footer>Protected API session · Sign out when finished</footer>
 </main>
