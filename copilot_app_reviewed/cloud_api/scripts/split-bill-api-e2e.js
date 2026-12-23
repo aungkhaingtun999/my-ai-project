@@ -160,6 +160,28 @@ try {
   const ownerCrossTenant = await request('/v1/tenants/'+tenantId+'/categories','GET',undefined,ownerLogin.data.access_token);
   assert.equal(ownerCrossTenant.status,403,'new Restaurant Owner must not access a different tenant');
 
+  // Exercise the new tenant's basic restaurant setup and first cash checkout.
+  const ownerBase = '/v1/tenants/' + createdTenant.data.id;
+  const ownerCategory = await request(ownerBase+'/categories','POST',{name:'CI Owner Category'},ownerLogin.data.access_token);
+  assert.equal(ownerCategory.status,201,JSON.stringify(ownerCategory.data));
+  const ownerMenu = await request(ownerBase+'/menu','POST',{name:'CI Owner Meal',category_id:ownerCategory.data.id,price_ks:2500},ownerLogin.data.access_token);
+  assert.equal(ownerMenu.status,201,JSON.stringify(ownerMenu.data));
+  const ownerTable = await request(ownerBase+'/tables','POST',{label:'OWNER-CI-1'},ownerLogin.data.access_token);
+  assert.equal(ownerTable.status,201,JSON.stringify(ownerTable.data));
+  const ownerShift = await request(ownerBase+'/cash-drawer/shifts/open','POST',{opening_cash_ks:10000},ownerLogin.data.access_token);
+  assert.equal(ownerShift.status,201,JSON.stringify(ownerShift.data));
+  const ownerCheckoutBody = {
+    idempotency_key:randomUUID(),order_type:'takeaway',dining_table_id:null,
+    discount_ks:0,received_ks:2500,items:[{menu_item_id:ownerMenu.data.id,quantity:1}]
+  };
+  const ownerCheckout = await request(ownerBase+'/orders/checkout','POST',ownerCheckoutBody,ownerLogin.data.access_token);
+  assert.equal(ownerCheckout.status,201,JSON.stringify(ownerCheckout.data));
+  assert.equal(Number(ownerCheckout.data.total_ks),2500);
+  assert.equal(ownerCheckout.data.status,'paid');
+  const duplicateOwnerCheckout = await request(ownerBase+'/orders/checkout','POST',ownerCheckoutBody,ownerLogin.data.access_token);
+  assert.equal(duplicateOwnerCheckout.status,200,JSON.stringify(duplicateOwnerCheckout.data));
+  assert.equal(duplicateOwnerCheckout.data.duplicate,true,'owner checkout must be idempotent');
+
   const updatedTenant = await request('/v1/owner/tenants/'+createdTenant.data.id,'PATCH',{
     status:'suspended',plan:'pro',subscription_status:'past_due'
   },ownerToken);
