@@ -12,7 +12,12 @@
   async function api(url, options={}) {
     const response = await fetch(url, { ...options, headers: { 'Content-Type':'application/json', ...(token ? {Authorization:'Bearer '+token}:{}), ...(options.headers||{}) } });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || 'Request failed ('+response.status+')');
+    if (!response.ok) {
+      const details = Array.isArray(data.details)
+        ? data.details.map(item => [item.path, item.message].filter(Boolean).join(': ')).join('; ')
+        : '';
+      throw new Error([data.error || 'Request failed ('+response.status+')', details].filter(Boolean).join(' — '));
+    }
     return data;
   }
   function dateForInput(value) {
@@ -115,7 +120,9 @@
       $('createTenantForm').reset(); $('tenantPlan').value='starter';
       $('createTenantMessage').textContent='Tenant and Restaurant Owner account created successfully. Share the temporary password securely with the owner.';
       await loadTenants();
-    } catch(error) { $('createTenantMessage').textContent=error.message; }
+    } catch(error) {
+      $('createTenantMessage').textContent=error.message;
+    }
     finally { $('createTenantButton').disabled=false; }
   });
   $('logoutButton').addEventListener('click',signOut);
