@@ -119,7 +119,7 @@ export function registerRestaurantCoreRoutes(app, deps) {
       }
       if(!['open','held'].includes(order.status))throw err(409,'Order is not payable');
       if(b.received_ks<Number(order.total_ks))throw err(422,'Cash received is less than the order total');
-      await c.query("INSERT INTO payments(tenant_id,order_id,method,amount_ks,received_ks) VALUES($1,$2,'cash',$3,$4)",[req.tenantId,id,order.total_ks,b.received_ks]);
+      await c.query("INSERT INTO payments(tenant_id,order_id,method,amount_ks,received_ks,status,confirmed_by,confirmed_at) VALUES($1,$2,'cash',$3,$4,'confirmed',$5,now())",[req.tenantId,id,order.total_ks,b.received_ks,req.actor.id]);
       await c.query("UPDATE orders SET status='paid',closed_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2",[req.tenantId,id]);
       if(order.dining_table_id)await c.query("UPDATE dining_tables SET table_status='free' WHERE tenant_id=$1 AND id=$2",[req.tenantId,order.dining_table_id]);
       await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'order.open_order_checkout',id,JSON.stringify({total_ks:Number(order.total_ks)})]);
