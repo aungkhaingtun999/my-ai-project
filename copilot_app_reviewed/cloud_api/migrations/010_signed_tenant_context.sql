@@ -82,11 +82,16 @@ BEGIN
     SELECT 1
     FROM public.memberships m
     JOIN public.users u ON u.id = m.user_id
+    JOIN public.tenants t ON t.id = m.tenant_id
+    JOIN public.subscriptions s ON s.tenant_id = t.id
     WHERE m.tenant_id = v_tenant
       AND m.user_id = v_actor
       AND m.active = true
       AND u.disabled = false
       AND u.platform_admin = false
+      AND t.status = 'active'
+      AND s.status IN ('active', 'trialing')
+      AND s.current_period_end > now()
   ) THEN
     RETURN;
   END IF;
