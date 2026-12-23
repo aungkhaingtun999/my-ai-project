@@ -372,7 +372,7 @@ try {
   },ownerLogin.data.access_token);
   assert.equal(newLot.status,201,JSON.stringify(newLot.data));
   const duplicateLot = await request(ownerBase+'/inventory/receipts','POST',{
-    idempotency_key:oldLotKey,ingredient_id:ingredient.data.id,batch_code:'CI-FLOUR-OLD',
+    idempotency_key:oldLotKey,ingredient_id:ingredient.data.id,supplier_id:supplier.data.id,batch_code:'CI-FLOUR-OLD',
     expiry_date:'2098-01-01',quantity:2,unit_cost_ks:100
   },ownerLogin.data.access_token);
   assert.equal(duplicateLot.status,200);
