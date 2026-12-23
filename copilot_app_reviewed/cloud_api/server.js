@@ -272,7 +272,7 @@ app.post(base + '/orders/checkout', actor, tenantGuard, requireRoles('restaurant
   });
   res.status(result.duplicate ? 200 : 201).json(result);
 }));
-app.get(base + '/orders', actor, tenantGuard, requireRoles('restaurant_admin', 'manager', 'cashier'), asyncH(async (req, res) => {
+app.get(base + '/orders', actor, tenantGuard, requireRoles('restaurant_admin', 'manager', 'cashier', 'waiter'), asyncH(async (req, res) => {
   const limit = parse(z.coerce.number().int().min(1).max(100).default(50), req.query.limit);
   const rows = await tx(req.tenantId, async client => (await client.query('SELECT id,order_number,order_type,status,total_ks,created_at FROM orders WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT $2', [req.tenantId, limit])).rows);
   res.json(rows);
