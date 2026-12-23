@@ -358,14 +358,16 @@ try {
     lines:[{ingredient_id:ingredient.data.id,quantity_per_yield:3}]
   },ownerLogin.data.access_token);
   assert.equal(recipe.status,201,JSON.stringify(recipe.data));
+  const supplier=await request(ownerBase+'/inventory/suppliers','POST',{name:'CI Dry Goods Supplier'},ownerLogin.data.access_token);
+  assert.equal(supplier.status,201,JSON.stringify(supplier.data));
   const oldLotKey=randomUUID(),newLotKey=randomUUID();
   const oldLot = await request(ownerBase+'/inventory/receipts','POST',{
-    idempotency_key:oldLotKey,ingredient_id:ingredient.data.id,batch_code:'CI-FLOUR-OLD',
+    idempotency_key:oldLotKey,ingredient_id:ingredient.data.id,supplier_id:supplier.data.id,batch_code:'CI-FLOUR-OLD',
     expiry_date:'2098-01-01',quantity:2,unit_cost_ks:100
   },ownerLogin.data.access_token);
   assert.equal(oldLot.status,201,JSON.stringify(oldLot.data));
   const newLot = await request(ownerBase+'/inventory/receipts','POST',{
-    idempotency_key:newLotKey,ingredient_id:ingredient.data.id,batch_code:'CI-FLOUR-NEW',
+    idempotency_key:newLotKey,ingredient_id:ingredient.data.id,supplier_id:supplier.data.id,batch_code:'CI-FLOUR-NEW',
     expiry_date:'2099-01-01',quantity:20,unit_cost_ks:110
   },ownerLogin.data.access_token);
   assert.equal(newLot.status,201,JSON.stringify(newLot.data));
