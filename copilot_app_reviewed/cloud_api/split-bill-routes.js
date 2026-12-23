@@ -60,7 +60,7 @@ export function registerSplitBillRoutes(app, deps) {
       for(let i=0;i<plan.length;i++){
         const bill=plan[i];
         const row=(await c.query(`INSERT INTO order_bills(tenant_id,order_id,bill_number,label,subtotal_ks,discount_ks,total_ks,created_by,status,paid_at)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $7=0 THEN 'paid' ELSE 'open' END,CASE WHEN $7=0 THEN now() ELSE NULL END)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $7::bigint=0 THEN 'paid' ELSE 'open' END,CASE WHEN $7::bigint=0 THEN now() ELSE NULL END)
           RETURNING id,bill_number,label,status,subtotal_ks,discount_ks,total_ks,paid_at`,
           [req.tenantId,orderId,i+1,bill.label,bill.subtotal_ks,bill.discount_ks,bill.total_ks,req.actor.id])).rows[0];
         for(const item of bill.allocations){
