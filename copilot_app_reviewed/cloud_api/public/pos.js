@@ -98,8 +98,23 @@ import { calculatePosTotals } from './pos-core.js';
  }
  async function loadPaidOrders(){if(!isManager()){$('refundOrder').replaceChildren();$('refundOrder').add(new Option('Manager/admin only',''));return;}const orders=await api(base()+'/orders/paid');const paid=orders.filter(o=>['paid','refunded'].includes(o.status));const sel=$('refundOrder');sel.replaceChildren(new Option('Choose paid order',''));for(const o of paid)sel.add(new Option('#'+o.order_number+' · '+money(o.total_ks)+' · '+o.status,o.id));}
  async function loadRefundOrder(){const id=$('refundOrder').value;$('refundPayment').replaceChildren(new Option('Choose payment',''));$('refundList').textContent='Select a paid order to view refunds.';$('requestRefund').disabled=true;if(!id)return;const s=await api(base()+'/orders/'+id+'/payments');for(const p of s.payments.filter(x=>x.status==='confirmed'))$('refundPayment').add(new Option(p.method.toUpperCase()+' · '+money(p.amount_ks),p.id));$('requestRefund').disabled=!s.payments.some(x=>x.status==='confirmed');$('refundList').replaceChildren();for(const f of s.refunds){const row=document.createElement('article');row.className='tenant-card';row.textContent=money(f.amount_ks)+' · '+f.status+' · '+f.reason;if(f.status==='pending'){const b=document.createElement('button');b.textContent='Confirm refund';b.addEventListener('click',async()=>{b.disabled=true;try{await api(base()+'/refunds/'+f.id+'/confirm',{method:'POST',body:'{}'});await loadCashShift();await loadRefundOrder();}catch(e){$('receipt').textContent=e.message;b.disabled=false;}});row.append(b);} $('refundList').append(row);}if(!s.refunds.length)$('refundList').textContent='No refunds for this order.';}
+ async function loadShiftApprovals(){
+  const root=$('shiftApprovals');root.replaceChildren();
+  if(!isManager()){root.textContent='';return;}
+  const rows=await api(base()+'/cash-drawer/approvals/pending');
+  if(!rows.length){root.textContent='No shift variances awaiting approval.';return;}
+  for(const shift of rows){
+   const card=node('article');card.className='tenant-card';
+   card.append(node('strong','Variance approval · '+shift.cashier_name));
+   card.append(node('p','Expected '+money(shift.expected_cash_ks)+' · Counted '+money(shift.counted_cash_ks)+' · Variance '+money(shift.variance_ks)));
+   card.append(node('p','Closed '+new Date(shift.closed_at).toLocaleString()+' · '+(shift.close_note||'No close note')));
+   const approve=node('button','Approve variance');approve.type='button';
+   approve.addEventListener('click',async()=>{approve.disabled=true;try{await api(base()+'/cash-drawer/shifts/'+shift.id+'/approve',{method:'POST',body:JSON.stringify({approval_note:'Reviewed by manager'})});await loadShiftApprovals();}catch(e){$('shiftStatus').textContent=e.message;approve.disabled=false;}});
+   card.append(approve);root.append(card);
+  }
+ }
  async function loadCashShift(){
-  const data=await api(base()+'/cash-drawer/current');activeShift=data.shift;
+  const data=await api(base()+'/cash-drawer/current');activeShift=data.shift;if(isManager())await loadShiftApprovals();
   const status=$('shiftStatus'),summary=$('shiftSummary');
   if(!activeShift){status.textContent='No open shift. Open a shift before accepting cash payments.';summary.textContent='Cash drawer is closed.';$('openShift').disabled=false;$('recordDrawerMovement').disabled=true;$('closeShift').disabled=true;return;}
   status.textContent='Shift OPEN · '+activeShift.id;
