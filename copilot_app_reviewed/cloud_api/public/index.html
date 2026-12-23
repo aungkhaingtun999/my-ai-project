@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <title>DineCloud · Platform Owner</title>
+  <style>
+    :root{color-scheme:light;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;background:#f3f5f9;color:#172033}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px}
+    main{width:min(100%,760px)}.brand{font-size:13px;font-weight:800;letter-spacing:.16em;color:#52627a;margin:0 0 12px}
+    h1{font-size:clamp(26px,5vw,36px);margin:0 0 8px}.sub{color:#65728a;margin:0 0 24px;line-height:1.55}
+    .panel{background:white;border:1px solid #e2e7ef;border-radius:18px;padding:clamp(20px,5vw,32px);box-shadow:0 16px 50px #17203312}
+    label{display:block;font-size:14px;font-weight:650;margin:16px 0 7px}
+    input{width:100%;padding:14px;border:1px solid #cbd4e1;border-radius:10px;font:inherit}
+    input:focus{outline:3px solid #c7d7fe;border-color:#456be8}
+    button{border:0;border-radius:10px;padding:13px 18px;font:inherit;font-weight:700;cursor:pointer;background:#244bd6;color:white}
+    button:disabled{opacity:.55;cursor:wait}.secondary{background:#e9edf5;color:#25334b}
+    .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
+    .message{min-height:24px;margin:14px 0 0;color:#a12b2b;font-size:14px}
+    .hidden{display:none!important}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    table{width:100%;border-collapse:collapse;margin-top:20px;font-size:14px}th,td{text-align:left;padding:12px 8px;border-bottom:1px solid #e8edf4}
+    th{color:#63718a;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+    .pill{display:inline-block;padding:4px 8px;border-radius:999px;background:#edf2ff;color:#2547a5;font-size:12px}
+    footer{color:#7b8799;font-size:12px;margin-top:18px;text-align:center}
+  </style>
+</head>
+<body>
+<main>
+  <p class="brand">DINECLOUD CONTROL PLANE</p>
+  <section id="loginPanel" class="panel">
+    <h1>Platform Owner Login</h1>
+    <p class="sub">Sign in to manage DineCloud tenants. This is separate from restaurant owner and staff sign-in.</p>
+    <form id="loginForm">
+      <label for="email">Platform Owner email</label>
+      <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <div class="actions"><button id="loginButton" type="submit">Sign in</button></div>
+      <p id="loginMessage" class="message" role="alert" aria-live="polite"></p>
+    </form>
+  </section>
+  <section id="dashboardPanel" class="panel hidden">
+    <div class="top"><div><h1>Tenant overview</h1><p class="sub">Platform administration</p></div><button id="logoutButton" class="secondary" type="button">Sign out</button></div>
+    <p id="identity" class="sub"></p>
+    <div class="top"><strong>Registered tenants</strong><button id="refreshButton" class="secondary" type="button">Refresh</button></div>
+    <p id="dashboardMessage" class="message" role="status" aria-live="polite"></p>
+    <div style="overflow-x:auto"><table><thead><tr><th>Tenant</th><th>Slug</th><th>Status</th><th>Plan</th></tr></thead><tbody id="tenantRows"></tbody></table></div>
+  </section>
+  <footer>Protected API session · Sign out when finished</footer>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const tokenKey = 'dinecloud_platform_session';
+  let token = sessionStorage.getItem(tokenKey);
+  const showLogin = message => {
+    $('loginPanel').classList.remove('hidden'); $('dashboardPanel').classList.add('hidden');
+    $('loginMessage').textContent = message || '';
+  };
+  const showDashboard = () => {
+    $('loginPanel').classList.add('hidden'); $('dashboardPanel').classList.remove('hidden');
+  };
+  async function api(url, options={}) {
+    const response = await fetch(url, { ...options, headers: { 'Content-Type':'application/json', ...(token ? {Authorization:'Bearer '+token}:{}), ...(options.headers||{}) } });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Request failed ('+response.status+')');
+    return data;
+  }
+  async function loadTenants() {
+    $('dashboardMessage').textContent = 'Loading tenants…';
+    $('tenantRows').replaceChildren();
+    try {
+      const rows = await api('/v1/owner/tenants');
+      for (const tenant of rows) {
+        const tr = document.createElement('tr');
+        for (const value of [tenant.name, tenant.slug, tenant.status, tenant.plan || '—']) {
+          const td = document.createElement('td'); td.textContent = value ?? '—'; tr.appendChild(td);
+        }
+        $('tenantRows').appendChild(tr);
+      }
+      $('dashboardMessage').textContent = rows.length ? rows.length+' tenant(s).' : 'No tenants registered yet.';
+    } catch (error) {
+      $('dashboardMessage').textContent = error.message;
+      if (/authentication|token/i.test(error.message)) signOut();
+    }
+  }
+  function signOut() { sessionStorage.removeItem(tokenKey); token=null; $('password').value=''; showLogin('You have been signed out.'); }
+  $('loginForm').addEventListener('submit', async event => {
+    event.preventDefault(); $('loginButton').disabled=true; $('loginMessage').textContent='Signing in…';
+    try {
+      const result = await api('/v1/auth/login', {method:'POST',body:JSON.stringify({email:$('email').value.trim(),password:$('password').value})});
+      if (!result.user || result.user.platform_admin !== true) throw new Error('This account is not a Platform Owner account. Use the restaurant sign-in instead.');
+      token=result.access_token; sessionStorage.setItem(tokenKey,token);
+      $('identity').textContent='Signed in as '+(result.user.name || result.user.email);
+      $('password').value=''; showDashboard(); await loadTenants();
+    } catch(error) { token=null; sessionStorage.removeItem(tokenKey); showLogin(error.message); }
+    finally { $('loginButton').disabled=false; }
+  });
+  $('logoutButton').addEventListener('click',signOut);
+  $('refreshButton').addEventListener('click',loadTenants);
+  if (token) { api('/v1/me').then(user => {
+    if (!user.user || user.user.platform_admin !== true) throw new Error('Not a Platform Owner account');
+    $('identity').textContent='Signed in as '+(user.user.full_name || user.user.email);
+    showDashboard(); return loadTenants();
+  }).catch(() => signOut()); }
+})();
+</script>
+</body>
+</html>
