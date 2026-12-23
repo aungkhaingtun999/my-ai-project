@@ -92,8 +92,8 @@ export function registerCashDrawerRoutes(app, deps) {
   // Closed-shift history is tenant-scoped; cashiers can see only their own shifts.
   app.get(base+'/cash-drawer/shifts',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
     const q=parse(z.object({
-      from:z.string().regex(/^\d{4}-\\d{2}-\\d{2}$/).optional(),
-      to:z.string().regex(/^\d{4}-\\d{2}-\\d{2}$/).optional(),
+      from:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      to:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       cashier_id:uuid.optional(),
       limit:z.coerce.number().int().min(1).max(100).default(50)
     }).strict(),req.query);
