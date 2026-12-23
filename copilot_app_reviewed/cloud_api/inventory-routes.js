@@ -131,7 +131,7 @@ export function registerInventoryRoutes(app,deps){
   res.status(result.duplicate?200:201).json(result);
  }));
  app.post(base+'/inventory/adjustments',actor,tenantGuard,managers,asyncH(async(req,res)=>{
-  const b=parse(z.object({idempotency_key:uuid,batch_id:uuid,direction:z.enum(['increase','decrease','wastage']),quantity:qty,reason:z.string().trim().min(3).max(500)}).strict(),req.body);
+  const b=parse(z.object({idempotency_key:uuid,batch_id:uuid,direction:z.enum(['increase','decrease','wastage']),quantity:qty,input_unit:z.enum(['g','kg','ml','l','pcs']).optional(),reason:z.string().trim().min(3).max(500)}).strict(),req.body);
   const fingerprint=hash({operation:'stock.adjust',...b});
   const result=await tx(req.tenantId,req.actor.id,async c=>{
    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':inventory:'+b.idempotency_key]);
