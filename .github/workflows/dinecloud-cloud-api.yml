@@ -1,0 +1,26 @@
+name: DineCloud Cloud API Checks
+on:
+  push:
+    branches: [copilot-app-reviewed-20261223]
+    paths:
+      - 'copilot_app_reviewed/cloud_api/**'
+      - '.github/workflows/dinecloud-cloud-api.yml'
+  pull_request:
+    paths:
+      - 'copilot_app_reviewed/cloud_api/**'
+      - '.github/workflows/dinecloud-cloud-api.yml'
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check server and browser JavaScript syntax
+        run: |
+          node --check copilot_app_reviewed/cloud_api/server.js
+          node --check copilot_app_reviewed/cloud_api/bootstrap-owner.js
+          node --check copilot_app_reviewed/cloud_api/public/app.js
+          node --check copilot_app_reviewed/cloud_api/public/restaurant.js
+          node --check copilot_app_reviewed/cloud_api/public/pos.js
