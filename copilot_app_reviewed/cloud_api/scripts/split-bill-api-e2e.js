@@ -65,6 +65,7 @@ try {
   await admin.query('INSERT INTO users(id,email,password_hash,full_name) VALUES($1,$2,$3,$4)', [cashierId, 'cashier-' + cashierId + '@example.test', 'not-used-by-jwt-test', 'CI Cashier']);
   await admin.query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'cashier')", [tenantId,cashierId]);
   await admin.query('INSERT INTO users(id,email,password_hash,full_name,platform_admin) VALUES($1,$2,$3,$4,true)', [ownerId, 'owner-' + ownerId + '@example.test', 'not-used-by-jwt-test', 'CI Platform Owner']);
+  await admin.query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'restaurant_admin')", [tenantId,ownerId]);
   await admin.query('INSERT INTO dining_tables(id,tenant_id,label) VALUES($1,$2,$3)', [tableId,tenantId,'CI-1']);
   await admin.query('INSERT INTO menu_items(id,tenant_id,name,price_ks) VALUES($1,$2,$3,1000)', [menuId,tenantId,'CI Item']);
   await admin.query(`INSERT INTO orders(id,tenant_id,idempotency_key,created_by,dining_table_id,order_type,status,subtotal_ks,discount_ks,total_ks)
@@ -80,6 +81,8 @@ try {
   const base = '/v1/tenants/' + tenantId;
   const crossTenantApi = await request('/v1/tenants/' + crossTenantId + '/menu');
   assert.equal(crossTenantApi.status,403,'a tenant member must not access another tenant API');
+  const platformAdminTenantApi = await request('/v1/tenants/' + tenantId + '/menu','GET',undefined,ownerToken);
+  assert.equal(platformAdminTenantApi.status,403,'Platform Admin must not enter tenant APIs even if a legacy membership row exists');
   const apiProbe = new pg.Client({ connectionString: apiUrl });
   await apiProbe.connect();
   try {
