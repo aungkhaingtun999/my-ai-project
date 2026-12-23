@@ -82,6 +82,21 @@ try {
   const apiProbe = new pg.Client({ connectionString: apiUrl });
   await apiProbe.connect();
   try {
+    const privilegeCheck = await apiProbe.query(`
+      SELECT
+        has_table_privilege(current_user,'public.users','INSERT') AS can_insert_users,
+        has_table_privilege(current_user,'public.memberships','UPDATE') AS can_update_memberships,
+        has_table_privilege(current_user,'public.audit_events','UPDATE') AS can_update_audit,
+        has_table_privilege(current_user,'public.audit_events','DELETE') AS can_delete_audit,
+        has_function_privilege(current_user,'public.dinecloud_create_staff(text,text,text,text)','EXECUTE') AS can_execute_staff_provisioner
+    `);
+    assert.deepEqual(privilegeCheck.rows[0], {
+      can_insert_users:false,
+      can_update_memberships:false,
+      can_update_audit:false,
+      can_delete_audit:false,
+      can_execute_staff_provisioner:true
+    },'runtime role must have only the restricted staff provisioning capability and append-only audit access');
     await apiProbe.query('BEGIN');
     await apiProbe.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
     const isolated = await apiProbe.query('SELECT id FROM menu_items WHERE tenant_id=$1',[crossTenantId]);
