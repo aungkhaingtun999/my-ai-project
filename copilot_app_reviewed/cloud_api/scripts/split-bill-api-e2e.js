@@ -359,6 +359,42 @@ try {
   assert.equal(updatedTenant.data.plan,'pro');
   assert.equal(updatedTenant.data.subscription_status,'past_due');
 
+  // Exercise the KDS ticket lifecycle, duplicate-send protection, and invalid state transitions.
+  const kitchenStation = await request(base+'/kitchen/stations','POST',{name:'CI Hot Kitchen'},token);
+  assert.equal(kitchenStation.status,201,JSON.stringify(kitchenStation.data));
+  const sentKitchen = await request(base+'/orders/'+orderId+'/send-kitchen','POST',{
+    station_id:kitchenStation.data.id,notes:'CI kitchen lifecycle'
+  },token);
+  assert.equal(sentKitchen.status,201,JSON.stringify(sentKitchen.data));
+  assert.equal(sentKitchen.data.added_items,2);
+  assert.equal(sentKitchen.data.duplicate,false);
+  const kitchenBoard = await request(base+'/kitchen/board','GET',undefined,cashierToken);
+  assert.equal(kitchenBoard.status,200,JSON.stringify(kitchenBoard.data));
+  const ticketItems = kitchenBoard.data.filter(item=>item.ticket_id===sentKitchen.data.id);
+  assert.equal(ticketItems.length,2,'KDS board must expose all newly sent order items');
+  assert.ok(ticketItems.every(item=>item.item_status==='queued'));
+  assert.ok(ticketItems.every(item=>item.station_id===kitchenStation.data.id));
+  const duplicateKitchenSend = await request(base+'/orders/'+orderId+'/send-kitchen','POST',{
+    station_id:kitchenStation.data.id,notes:'duplicate CI send'
+  },token);
+  assert.equal(duplicateKitchenSend.status,200,JSON.stringify(duplicateKitchenSend.data));
+  assert.equal(duplicateKitchenSend.data.duplicate,true,'sending an already-ticketed order must not duplicate kitchen items');
+  assert.equal(duplicateKitchenSend.data.added_items,0);
+  const lifecycleItemId=ticketItems[0].ticket_item_id;
+  const preparingItem=await request(base+'/kitchen/items/'+lifecycleItemId+'/status','PATCH',{status:'preparing'},cashierToken);
+  assert.equal(preparingItem.status,200,JSON.stringify(preparingItem.data));
+  assert.equal(preparingItem.data.status,'preparing');
+  const readyItem=await request(base+'/kitchen/items/'+lifecycleItemId+'/status','PATCH',{status:'ready'},cashierToken);
+  assert.equal(readyItem.status,200,JSON.stringify(readyItem.data));
+  assert.equal(readyItem.data.status,'ready');
+  const servedItem=await request(base+'/kitchen/items/'+lifecycleItemId+'/status','PATCH',{status:'served'},cashierToken);
+  assert.equal(servedItem.status,200,JSON.stringify(servedItem.data));
+  assert.equal(servedItem.data.status,'served');
+  const invalidKitchenTransition=await request(base+'/kitchen/items/'+lifecycleItemId+'/status','PATCH',{status:'preparing'},cashierToken);
+  assert.equal(invalidKitchenTransition.status,409,'served kitchen items must reject backward state transitions');
+  const kitchenBoardAfterServe=await request(base+'/kitchen/board','GET',undefined,cashierToken);
+  assert.ok(!kitchenBoardAfterServe.data.some(item=>item.ticket_item_id===lifecycleItemId),'served items must leave the active KDS board');
+
   const split = await request(base + '/orders/' + orderId + '/bills', 'POST', { bills: [
     { label: 'Guest 1', allocations: [{ order_item_id: orderItemA, quantity: 1 }] },
     { label: 'Guest 2', allocations: [{ order_item_id: orderItemA, quantity: 1 }, { order_item_id: orderItemB, quantity: 1 }] }
