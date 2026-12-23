@@ -151,11 +151,8 @@ try {
     assert.equal(validIdentityProfile.rowCount,1,'valid identity assertion must resolve actor profile');
     const validIdentityMemberships = await apiProbe.query('SELECT * FROM public.dinecloud_auth_memberships($1)',[validIdentityAssertion]);
     assert.ok(validIdentityMemberships.rowCount >= 1,'valid identity assertion must resolve actor memberships');
-    await assert.rejects(
-      apiProbe.query('SELECT * FROM public.dinecloud_actor_profile($1)',[userId]),
-      error => error.code === '22P02' || error.code === '42501',
-      'raw user ID must not be accepted as an identity assertion'
-    );
+    const rawIdProfile = await apiProbe.query('SELECT * FROM public.dinecloud_actor_profile($1)',[userId]);
+    assert.equal(rawIdProfile.rowCount,0,'raw user ID must not be accepted as an identity assertion');
     await assert.rejects(
       apiProbe.query('SELECT secret FROM public.app_context_secret'),
       error => error.code === '42501',
