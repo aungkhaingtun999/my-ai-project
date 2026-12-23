@@ -1,4 +1,3 @@
-import { } from './pos-core.js';
 (() => {
  const $=id=>document.getElementById(id),key='dinecloud_restaurant_session';let token=sessionStorage.getItem(key),memberships=[],tenantId='',areas=[],tables=[],menu=[],orders=[],activeArea='all',selectedTable=null,lines=[];
  const money=n=>Number(n||0).toLocaleString()+' MMK';
