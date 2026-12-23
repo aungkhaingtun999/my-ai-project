@@ -209,6 +209,41 @@ try {
   const duplicateApproval=await request(base+'/cash-drawer/shifts/'+varianceShift.data.id+'/approve','POST',{approval_note:'duplicate' },managerToken);
   assert.equal(duplicateApproval.status,409,'approved variance cannot be approved twice');
 
+  const normalCashOrderId=randomUUID(),legacyCashOrderId=randomUUID();
+  for(const id of [normalCashOrderId,legacyCashOrderId]){
+    await admin.query(`INSERT INTO orders(id,tenant_id,idempotency_key,created_by,order_type,status,subtotal_ks,discount_ks,total_ks)
+      VALUES($1,$2,$3,$4,'takeaway','open',1000,0,1000)`,[id,tenantId,randomUUID(),userId]);
+    await admin.query(`INSERT INTO order_items(tenant_id,order_id,menu_item_id,name_snapshot,unit_price_ks,quantity)
+      VALUES($1,$2,$3,'CI Item',1000,1)`,[tenantId,id,menuId]);
+  }
+  const normalCashWithoutShift=await request(base+'/orders/'+normalCashOrderId+'/payments','POST',{
+    idempotency_key:randomUUID(),method:'cash',amount_ks:1000,received_ks:1000
+  });
+  assert.equal(normalCashWithoutShift.status,409,'normal order cash payment must require a shift');
+
+  const cashOpsShift=await request(base+'/cash-drawer/shifts/open','POST',{opening_cash_ks:1000});
+  assert.equal(cashOpsShift.status,201);
+  const normalCash=await request(base+'/orders/'+normalCashOrderId+'/payments','POST',{
+    idempotency_key:randomUUID(),method:'cash',amount_ks:1000,received_ks:1100
+  });
+  assert.equal(normalCash.status,201,JSON.stringify(normalCash.data));
+  assert.ok(normalCash.data.payment.shift_id,'normal cash payment must link to shift');
+
+  const legacyCash=await request(base+'/orders/'+legacyCashOrderId+'/checkout','POST',{received_ks:1000});
+  assert.equal(legacyCash.status,200,JSON.stringify(legacyCash.data));
+
+  const oneShotCash=await request(base+'/orders/checkout','POST',{
+    idempotency_key:randomUUID(),order_type:'takeaway',dining_table_id:null,discount_ks:0,received_ks:1000,
+    items:[{menu_item_id:menuId,quantity:1}]
+  });
+  assert.equal(oneShotCash.status,201,JSON.stringify(oneShotCash.data));
+  const cashOpsSnapshot=await request(base+'/cash-drawer/shifts/'+cashOpsShift.data.id);
+  assert.equal(Number(cashOpsSnapshot.data.cash_sales_ks),3000,'all cash checkout paths must be included in shift reconciliation');
+  assert.equal(cashOpsSnapshot.data.calculated_expected_cash_ks,4000);
+  const cashOpsClose=await request(base+'/cash-drawer/shifts/'+cashOpsShift.data.id+'/close','POST',{counted_cash_ks:4000,close_note:'All checkout paths verified'});
+  assert.equal(cashOpsClose.status,200,JSON.stringify(cashOpsClose.data));
+  assert.equal(Number(cashOpsClose.data.variance_ks),0);
+
   const audit = await admin.query(`SELECT
     (SELECT count(*) FROM order_bills WHERE tenant_id=$1 AND order_id=$2) AS bills,
     (SELECT count(*) FROM payments WHERE tenant_id=$1 AND order_id=$2 AND bill_id IS NOT NULL) AS linked_payments,
@@ -240,7 +275,7 @@ try {
   assert.deepEqual(zeroSplit.data.bills.map(b => b.status), ['paid','paid']);
   const zeroState = await request(base + '/orders/' + zeroOrderId + '/bills');
   assert.equal(zeroState.data.order.status, 'paid');
-  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, cash settlement, cash shift open/close, cash movements, refund-linked drawer reconciliation, variance approval and self-approval guard, refund limits/idempotency, audit linkage, zero-value settlement');
+  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, cash settlement, cash shift open/close, cash movements, refund-linked drawer reconciliation, variance approval and self-approval guard, standard/split/legacy/one-shot cash checkout linkage, refund limits/idempotency, audit linkage, zero-value settlement');
 } finally {
   child.kill('SIGTERM');
   // The disposable PostgreSQL service is destroyed by the CI runner after this job.
