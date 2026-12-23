@@ -78,5 +78,6 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/004_payment_ledger.sql
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/005_refund_ledger.sql
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/006_split_bill_ledger.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/007_cash_drawer_shifts.sql
       - name: Run real HTTP API flow against PostgreSQL
         run: node scripts/split-bill-api-e2e.js
