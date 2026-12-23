@@ -113,6 +113,56 @@ import { calculatePosTotals } from './pos-core.js';
    card.append(approve);root.append(card);
   }
  }
+ function reportCell(doc,tag,value){const e=doc.createElement(tag);e.textContent=String(value??'—');return e;}
+ async function printShiftZReport(shiftId){
+  const r=await api(base()+'/cash-drawer/shifts/'+encodeURIComponent(shiftId)+'/z-report');
+  const w=window.open('','_blank','noopener,noreferrer');if(!w)throw new Error('Allow pop-ups to print the Z-Report.');
+  const d=w.document;d.title='DineCloud Z-Report';
+  const style=d.createElement('style');style.textContent='body{font:14px Arial,sans-serif;color:#111;margin:24px}h1,h2{margin:0 0 10px}p{margin:5px 0}.meta{margin:16px 0}.totals{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{border:1px solid #bbb;padding:7px;text-align:left}th{background:#eee}.amount{text-align:right}@media print{button{display:none}}';
+  d.head.append(style);const root=d.createElement('main');d.body.append(root);
+  root.append(reportCell(d,'h1','DineCloud · Z-Report'));
+  root.append(reportCell(d,'p','Shift: '+r.id));
+  root.append(reportCell(d,'p','Cashier: '+(r.cashier_name||r.cashier_id)));
+  root.append(reportCell(d,'p','Opened: '+new Date(r.opened_at).toLocaleString()+' · Closed: '+new Date(r.closed_at).toLocaleString()));
+  root.append(reportCell(d,'p','Opened by: '+(r.opened_by_name||'—')+' · Closed by: '+(r.closed_by_name||'—')));
+  const totals=d.createElement('section');totals.className='totals';
+  const rows=[
+   ['Opening cash',r.opening_cash_ks],['Cash sales',r.cash_sales_ks],['Cash refunds',r.cash_refunds_ks],
+   ['Cash in',r.cash_in_ks],['Cash out',r.cash_out_ks],['Expected cash',r.expected_cash_ks],
+   ['Counted cash',r.counted_cash_ks],['Variance',r.variance_ks]
+  ];
+  for(const [label,value] of rows){const p=d.createElement('p');p.textContent=label+': '+money(value);totals.append(p);}
+  root.append(totals);
+  root.append(reportCell(d,'p','Approval: '+r.approval_status+(r.approver_name?' · Approved by '+r.approver_name:'')));
+  if(r.approval_note)root.append(reportCell(d,'p','Approval note: '+r.approval_note));
+  if(r.close_note)root.append(reportCell(d,'p','Close note: '+r.close_note));
+  root.append(reportCell(d,'h2','Cash movements'));
+  const table=d.createElement('table'),head=d.createElement('tr');
+  for(const label of ['Time','Type','Amount','Reason','Recorded by'])head.append(reportCell(d,'th',label));
+  table.append(head);
+  for(const m of r.movements||[]){const tr=d.createElement('tr');for(const value of [new Date(m.created_at).toLocaleString(),m.movement_type==='cash_in'?'Cash in':'Cash out',money(m.amount_ks),m.reason,m.created_by_name])tr.append(reportCell(d,'td',value));table.append(tr);}
+  if(!(r.movements||[]).length){const tr=d.createElement('tr'),td=reportCell(d,'td','No cash movements recorded.');td.colSpan=5;tr.append(td);table.append(tr);}
+  root.append(table);root.append(reportCell(d,'p','Generated: '+new Date().toLocaleString()));
+  w.focus();w.print();
+ }
+ async function loadShiftHistory(){
+  const root=$('shiftHistory');root.replaceChildren();root.textContent='Loading closed shifts…';
+  const params=new URLSearchParams();if($('shiftHistoryFrom').value)params.set('from',$('shiftHistoryFrom').value);if($('shiftHistoryTo').value)params.set('to',$('shiftHistoryTo').value);params.set('limit','100');
+  try{
+   const result=await api(base()+'/cash-drawer/shifts?'+params.toString());root.replaceChildren();
+   if(!result.shifts.length){root.textContent='No closed shifts found for this period.';return;}
+   for(const shift of result.shifts){
+    const card=node('article');card.className='tenant-card';
+    card.append(node('strong',(shift.cashier_name||'Cashier')+' · '+new Date(shift.closed_at).toLocaleString()));
+    card.append(node('p','Opening '+money(shift.opening_cash_ks)+' · Expected '+money(shift.expected_cash_ks)+' · Counted '+money(shift.counted_cash_ks)));
+    card.append(node('p','Variance '+money(shift.variance_ks)+' · Approval '+shift.approval_status+(shift.approver_name?' · '+shift.approver_name:'')));
+    if(shift.close_note)card.append(node('p',shift.close_note));
+    const b=node('button','Print Z-Report');b.type='button';b.className='secondary';
+    b.addEventListener('click',async()=>{b.disabled=true;try{await printShiftZReport(shift.id);}catch(e){$('shiftStatus').textContent=e.message;}finally{b.disabled=false;}});
+    card.append(b);root.append(card);
+   }
+  }catch(e){root.replaceChildren();root.textContent=e.message;}
+ }
  async function loadCashShift(){
   const data=await api(base()+'/cash-drawer/current');activeShift=data.shift;if(isManager())await loadShiftApprovals();
   const status=$('shiftStatus'),summary=$('shiftSummary');
@@ -141,7 +191,8 @@ import { calculatePosTotals } from './pos-core.js';
   activeShift=null;await loadCashShift();
   $('shiftSummary').textContent='Closed shift · Expected '+money(result.expected_cash_ks)+' · Counted '+money(result.counted_cash_ks)+' · Variance '+money(result.variance_ks);
  }
- async function load(){tenantId=$('tenant').value;const m=memberships.find(x=>x.tenant_id===tenantId);if(!m)throw new Error('Tenant membership missing.');role=m.role;if(!['restaurant_admin','manager','cashier'].includes(role))throw new Error('Your role cannot use POS.');await loadCashShift();[menu,tables]=await Promise.all([api(base()+'/menu'),api(base()+'/tables')]);menu=menu.filter(x=>x.is_active);$('menu').replaceChildren();if(!menu.length)$('menu').textContent='No active menu items. Add menu items in Restaurant Workspace.';for(const item of menu){const b=document.createElement('button');b.type='button';b.className='pos-menu-item';const n=document.createElement('strong');n.textContent=item.name;const p=document.createElement('span');p.textContent=money(item.price_ks);b.append(n,p);b.addEventListener('click',()=>{if(activeOrderId)return;$('receipt').textContent='Finish or clear the current order before adding another.';const next=(cart.get(item.id)||0)+1;if(next<=100)cart.set(item.id,next);drawCart();});$('menu').append(b);}const t=$('table');t.replaceChildren();for(const x of tables.filter(x=>x.is_active))t.add(new Option(x.label,x.id));if(!t.options.length)t.add(new Option('No active tables',''));$('tableHint').textContent=t.options.length?'':'Add a dining table or choose Takeaway.';$('tableWrap').classList.toggle('hidden',$('orderType').value==='takeaway');cart.clear();activeOrderId='';pendingOrderKey=null;pendingPaymentKey=null;drawCart();$('paid').textContent='0 MMK';$('pending').textContent='0 MMK';$('due').textContent='0 MMK';$('paymentList').textContent='No active order.';$('checkout').disabled=true;$('refundOrder').disabled=!isManager();$('requestRefund').classList.toggle('hidden',!isManager());await loadOpenOrders();await loadPaidOrders();$('sendKitchen').disabled=!activeOrderId;$('loadSplit').disabled=true;splitSource=null;splitBills=[];renderSplitBills();$('splitAssignment').textContent='Select an open order to prepare guest bills.';$('createSplit').disabled=true;$('status').textContent='Menu, tables and open orders loaded.';}
+ async function load(){tenantId=$('tenant').value;const m=memberships.find(x=>x.tenant_id===tenantId);if(!m)throw new Error('Tenant membership missing.');role=m.role;if(!['restaurant_admin','manager','cashier'].includes(role))throw new Error('Your role cannot use POS.');await loadCashShift();await loadShiftHistory();[menu,tables]=await Promise.all([api(base()+'/menu'),api(base()+'/tables')]);menu=menu.filter(x=>x.is_active);$('menu').replaceChildren();if(!menu.length)$('menu').textContent='No active menu items. Add menu items in Restaurant Workspace.';for(const item of menu){const b=document.createElement('button');b.type='button';b.className='pos-menu-item';const n=document.createElement('strong');n.textContent=item.name;const p=document.createElement('span');p.textContent=money(item.price_ks);b.append(n,p);b.addEventListener('click',()=>{if(activeOrderId)return;$('receipt').textContent='Finish or clear the current order before adding another.';const next=(cart.get(item.id)||0)+1;if(next<=100)cart.set(item.id,next);drawCart();});$('menu').append(b);}const t=$('table');t.replaceChildren();for(const x of tables.filter(x=>x.is_active))t.add(new Option(x.label,x.id));if(!t.options.length)t.add(new Option('No active tables',''));$('tableHint').textContent=t.options.length?'':'Add a dining table or choose Takeaway.';$('tableWrap').classList.toggle('hidden',$('orderType').value==='takeaway');cart.clear();activeOrderId='';pendingOrderKey=null;pendingPaymentKey=null;drawCart();$('paid').textContent='0 MMK';$('pending').textContent='0 MMK';$('due').textContent='0 MMK';$('paymentList').textContent='No active order.';$('checkout').disabled=true;$('refundOrder').disabled=!isManager();$('requestRefund').classList.toggle('hidden',!isManager());await loadOpenOrders();await loadPaidOrders();$('sendKitchen').disabled=!activeOrderId;$('loadSplit').disabled=true;splitSource=null;splitBills=[];renderSplitBills();$('splitAssignment').textContent='Select an open order to prepare guest bills.';$('createSplit').disabled=true;$('status').textContent='Menu, tables and open orders loaded.';}
+ $('refreshShiftHistory').addEventListener('click',()=>loadShiftHistory());
  $('openShift').addEventListener('click',async()=>{const b=$('openShift');b.disabled=true;try{await openCashShift();}catch(e){$('shiftStatus').textContent=e.message;b.disabled=false;}});
  $('recordDrawerMovement').addEventListener('click',async()=>{const b=$('recordDrawerMovement');b.disabled=true;try{await recordDrawerMovement();}catch(e){$('shiftStatus').textContent=e.message;b.disabled=false;}});
  $('closeShift').addEventListener('click',async()=>{const b=$('closeShift');b.disabled=true;try{await closeCashShift();}catch(e){$('shiftStatus').textContent=e.message;b.disabled=false;}});
