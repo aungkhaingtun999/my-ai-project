@@ -79,7 +79,7 @@ export function registerPaymentRoutes(app, deps) {
     const paymentId=parse(uuid,req.params.paymentId);
     const b=parse(z.object({reference:z.string().trim().max(160).optional()}).strict(),req.body??{});
     const result=await tx(req.tenantId,async c=>{
-      const ref=(await c.query('SELECT id,order_id FROM payments WHERE tenant_id=$1 AND id=$2',[req.tenantId,paymentId])).rows[0];
+      const ref=(await c.query('SELECT id,order_id,bill_id FROM payments WHERE tenant_id=$1 AND id=$2',[req.tenantId,paymentId])).rows[0];
       if(!ref)throw err(404,'Payment not found');
       const order=(await c.query("SELECT id,total_ks,status,dining_table_id FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,ref.order_id])).rows[0];
       if(!order||!['open','held'].includes(order.status))throw err(409,'Order is not payable');
