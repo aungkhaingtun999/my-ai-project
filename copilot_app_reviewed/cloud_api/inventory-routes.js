@@ -49,7 +49,7 @@ export function registerInventoryRoutes(app,deps){
  }));
  app.post(base+'/inventory/purchase-orders/:id/receive',actor,tenantGuard,managers,asyncH(async(req,res)=>{
   const purchaseOrderId=parse(uuid,req.params.id);
-  const b=parse(z.object({idempotency_key:uuid,receipts:z.array(z.object({line_id:uuid,quantity:qty,batch_code:z.string().trim().min(1).max(100),expiry_date:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).nullable().default(null)}).strict()).min(1).max(100)}).strict(),req.body);
+  const b=parse(z.object({idempotency_key:uuid,receipts:z.array(z.object({line_id:uuid,quantity:qty,batch_code:z.string().trim().min(1).max(100),expiry_date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>{const d=new Date(v+'T00:00:00.000Z');return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===v;}).nullable().default(null)}).strict()).min(1).max(100)}).strict(),req.body);
   const fingerprint=hash({operation:'purchase.receive',purchaseOrderId,...b});
   const result=await tx(req.tenantId,req.actor.id,async c=>{
    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':inventory:'+b.idempotency_key]);
