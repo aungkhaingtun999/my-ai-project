@@ -133,8 +133,19 @@ try {
   const duplicateRefundConfirm = await request('/v1/tenants/' + tenantId + '/refunds/' + finalRefund.data.refund.id + '/confirm', 'POST', {});
   assert.equal(duplicateRefundConfirm.status, 200);
   assert.equal(duplicateRefundConfirm.data.duplicate, true, 'refund confirmation must be idempotent');
-  const afterFullRefund = await request(base + '/orders/' + orderId + '/bills');
-  assert.equal(afterFullRefund.data.order.status, 'refunded', 'fully refunded order must be marked refunded');
+  const afterBillOneFullRefund = await request(base + '/orders/' + orderId + '/bills');
+  assert.equal(afterBillOneFullRefund.data.order.status, 'paid', 'refunding one fully paid bill must not refund the whole order while another bill remains paid');
+
+  const secondBillRefund = await request(base + '/payments/' + cash.data.payment.id + '/refunds', 'POST', {
+    idempotency_key: randomUUID(), amount_ks: 2000, reason: 'CI refund remaining bill'
+  });
+  assert.equal(secondBillRefund.status, 201, JSON.stringify(secondBillRefund.data));
+  assert.equal(secondBillRefund.data.refund.bill_id, bill2.id);
+  const secondBillRefundConfirm = await request('/v1/tenants/' + tenantId + '/refunds/' + secondBillRefund.data.refund.id + '/confirm', 'POST', {});
+  assert.equal(secondBillRefundConfirm.status, 200, JSON.stringify(secondBillRefundConfirm.data));
+  assert.equal(secondBillRefundConfirm.data.refund.status, 'confirmed');
+  const afterFullOrderRefund = await request(base + '/orders/' + orderId + '/bills');
+  assert.equal(afterFullOrderRefund.data.order.status, 'refunded', 'order must be refunded only when all confirmed payments have been fully refunded');
 
   const audit = await admin.query(`SELECT
     (SELECT count(*) FROM order_bills WHERE tenant_id=$1 AND order_id=$2) AS bills,
@@ -147,7 +158,7 @@ try {
   assert.equal(Number(audit.rows[0].linked_payments), 2);
   assert.equal(Number(audit.rows[0].linked_refunds), 2);
   assert.equal(Number(audit.rows[0].split_audits), 1);
-  assert.equal(Number(audit.rows[0].refund_confirm_audits), 2);
+  assert.equal(Number(audit.rows[0].refund_confirm_audits), 3);
 
   const zeroOrderId = randomUUID();
   const zeroItemId = randomUUID();
@@ -167,7 +178,7 @@ try {
   assert.deepEqual(zeroSplit.data.bills.map(b => b.status), ['paid','paid']);
   const zeroState = await request(base + '/orders/' + zeroOrderId + '/bills');
   assert.equal(zeroState.data.order.status, 'paid');
-  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, overpayment, cash settlement, bill-linked partial/full refunds, refund limits/idempotency, audit linkage, zero-value settlement');
+  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, overpayment, cash settlement, bill-linked partial/full refunds, cross-bill refund totals, refund limits/idempotency, audit linkage, zero-value settlement');
 } finally {
   child.kill('SIGTERM');
   // The disposable PostgreSQL service is destroyed by the CI runner after this job.
