@@ -26,3 +26,13 @@ test('rejects duplicate or missing source items and invalid bill count', () => {
   assert.throws(()=>buildSplitBillPlan([{id:'x',quantity:1,unit_price_ks:100},{id:'x',quantity:1,unit_price_ks:100}],[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:1}]}]),/duplicate/);
   assert.throws(()=>splitBillEqually(10,1),/2 to 100/);
 });
+
+test('discount apportionment remains exact when multiplication exceeds Number safe integer', () => {
+  const plan=buildSplitBillPlan(
+    [{id:'a',quantity:1,unit_price_ks:1000000000},{id:'b',quantity:1,unit_price_ks:1000000000}],
+    [{label:'A',allocations:[{order_item_id:'a',quantity:1}]},{label:'B',allocations:[{order_item_id:'b',quantity:1}]}],
+    1000000000
+  );
+  assert.deepEqual(plan.map(x=>x.discount_ks),[500000000,500000000]);
+  assert.equal(plan.reduce((s,x)=>s+x.total_ks,0),1000000000);
+});
