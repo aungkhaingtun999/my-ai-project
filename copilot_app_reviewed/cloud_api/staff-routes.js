@@ -5,7 +5,7 @@ export function registerStaffRoutes(app, deps) {
   const staffRole = z.enum(['manager', 'cashier', 'waiter']);
 
   app.get(base + '/staff', actor, tenantGuard, ownerOnly, asyncH(async (req, res) => {
-    const rows = await tx(req.tenantId, async c => (await c.query(
+    const rows = await tx(req.tenantId, req.actor.id, async c => (await c.query(
       `SELECT u.id,u.email,u.full_name,m.role,m.active,m.created_at
        FROM memberships m JOIN users u ON u.id=m.user_id
        WHERE m.tenant_id=$1 AND m.role IN ('manager','cashier','waiter')
@@ -23,13 +23,13 @@ export function registerStaffRoutes(app, deps) {
       role: staffRole
     }).strict(), req.body);
     const passwordHash = await argon2.hash(body.password, { type: argon2.argon2id });
-    const row = await tx(req.tenantId, async c => {
+    const row = await tx(req.tenantId, req.actor.id, async c => {
       const result = await c.query(
         'SELECT * FROM public.dinecloud_create_staff($1,$2,$3,$4)',
         [body.email, passwordHash, body.full_name, body.role]
       );
       return result.rows[0];
-    }, req.actor.id).catch(error => {
+    }).catch(error => {
       if (error.code === '23505') throw err(409, 'Email already belongs to an account');
       if (error.code === '22023') throw err(422, 'Invalid staff account or role');
       throw error;
@@ -40,13 +40,13 @@ export function registerStaffRoutes(app, deps) {
   app.patch(base + '/staff/:userId/role', actor, tenantGuard, ownerOnly, asyncH(async (req, res) => {
     const userId = parse(uuid, req.params.userId);
     const body = parse(z.object({ role: staffRole }).strict(), req.body);
-    const row = await tx(req.tenantId, async c => {
+    const row = await tx(req.tenantId, req.actor.id, async c => {
       const result = await c.query(
         'SELECT * FROM public.dinecloud_assign_staff_role($1,$2)',
         [userId, body.role]
       );
       return result.rows[0];
-    }, req.actor.id).catch(error => {
+    }).catch(error => {
       if (error.code === 'P0002') throw err(404, 'Active staff member not found');
       if (error.code === '22023') throw err(422, 'Role is not assignable');
       throw error;
@@ -57,13 +57,13 @@ export function registerStaffRoutes(app, deps) {
   app.patch(base + '/staff/:userId/deactivate', actor, tenantGuard, ownerOnly, asyncH(async (req, res) => {
     const userId = parse(uuid, req.params.userId);
     parse(z.object({}).strict(), req.body ?? {});
-    const row = await tx(req.tenantId, async c => {
+    const row = await tx(req.tenantId, req.actor.id, async c => {
       const result = await c.query(
         'SELECT * FROM public.dinecloud_deactivate_staff($1)',
         [userId]
       );
       return result.rows[0];
-    }, req.actor.id).catch(error => {
+    }).catch(error => {
       if (error.code === 'P0002') throw err(404, 'Active staff member not found');
       if (error.code === '42501') throw err(403, 'This staff account cannot be deactivated');
       throw error;
@@ -72,7 +72,7 @@ export function registerStaffRoutes(app, deps) {
   }));
 
   app.get(base + '/staff/audit', actor, tenantGuard, ownerOnly, asyncH(async (req, res) => {
-    const rows = await tx(req.tenantId, async c => (await c.query(
+    const rows = await tx(req.tenantId, req.actor.id, async c => (await c.query(
       `SELECT id,actor_id,action,entity_id,details,created_at
        FROM audit_events WHERE tenant_id=$1 AND action LIKE 'staff.%'
        ORDER BY created_at DESC LIMIT 200`,
