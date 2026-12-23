@@ -157,6 +157,42 @@ try {
   assert.equal(ownerLogin.data.memberships[0].tenant_id,createdTenant.data.id);
   const ownerWorkspace = await request('/v1/tenants/'+createdTenant.data.id+'/categories','GET',undefined,ownerLogin.data.access_token);
   assert.equal(ownerWorkspace.status,200,JSON.stringify(ownerWorkspace.data));
+
+  // Staff provisioning is tenant-scoped and role-limited.
+  const staffEmail = 'staff-' + ownerId + '@example.test';
+  const staffPassword = 'CI-only-staff-password-2026';
+  const createdStaff = await request(ownerBase + '/staff','POST',{
+    email:staffEmail,full_name:'CI Staff Account',password:staffPassword,role:'cashier'
+  },ownerLogin.data.access_token);
+  assert.equal(createdStaff.status,201,JSON.stringify(createdStaff.data));
+  assert.equal(createdStaff.data.role,'cashier');
+  assert.equal(createdStaff.data.active,true);
+  const staffLogin = await request('/v1/auth/login','POST',{email:staffEmail,password:staffPassword});
+  assert.equal(staffLogin.status,200,JSON.stringify(staffLogin.data));
+  assert.equal(staffLogin.data.user.platform_admin,false);
+  assert.equal(staffLogin.data.memberships.length,1);
+  assert.equal(staffLogin.data.memberships[0].tenant_id,createdTenant.data.id);
+  const staffCrossTenant = await request('/v1/tenants/'+tenantId+'/menu','GET',undefined,staffLogin.data.access_token);
+  assert.equal(staffCrossTenant.status,403,'staff must not access a different tenant');
+  const staffCannotList = await request(ownerBase+'/staff','GET',undefined,staffLogin.data.access_token);
+  assert.equal(staffCannotList.status,403,'cashier cannot administer tenant staff');
+  const cannotEscalateRole = await request(ownerBase+'/staff/'+createdStaff.data.id+'/role','PATCH',{role:'restaurant_admin'},ownerLogin.data.access_token);
+  assert.equal(cannotEscalateRole.status,422,'tenant owner cannot assign restaurant_admin to staff');
+  const cannotTargetPlatformAdmin = await request(ownerBase+'/staff/'+ownerId+'/role','PATCH',{role:'manager'},ownerLogin.data.access_token);
+  assert.equal(cannotTargetPlatformAdmin.status,404,'platform admin cannot be managed as tenant staff');
+  const assignedStaff = await request(ownerBase+'/staff/'+createdStaff.data.id+'/role','PATCH',{role:'waiter'},ownerLogin.data.access_token);
+  assert.equal(assignedStaff.status,200,JSON.stringify(assignedStaff.data));
+  assert.equal(assignedStaff.data.role,'waiter');
+  const deactivatedStaff = await request(ownerBase+'/staff/'+createdStaff.data.id+'/deactivate','PATCH',{},ownerLogin.data.access_token);
+  assert.equal(deactivatedStaff.status,200,JSON.stringify(deactivatedStaff.data));
+  assert.equal(deactivatedStaff.data.active,false);
+  const deactivatedMembership = await admin.query('SELECT active FROM memberships WHERE tenant_id=$1 AND user_id=$2',[createdTenant.data.id,createdStaff.data.id]);
+  assert.equal(deactivatedMembership.rows[0].active,false,'deactivation preserves the membership row');
+  const staffAfterDeactivation = await request(ownerBase+'/menu','GET',undefined,staffLogin.data.access_token);
+  assert.equal(staffAfterDeactivation.status,403,'deactivated staff must lose tenant access');
+  const staffAudit = await request(ownerBase+'/staff/audit','GET',undefined,ownerLogin.data.access_token);
+  assert.equal(staffAudit.status,200,JSON.stringify(staffAudit.data));
+  assert.deepEqual(staffAudit.data.map(x=>x.action).sort(),['staff.created','staff.deactivated','staff.role_changed'].sort());
   const ownerCrossTenant = await request('/v1/tenants/'+tenantId+'/categories','GET',undefined,ownerLogin.data.access_token);
   assert.equal(ownerCrossTenant.status,403,'new Restaurant Owner must not access a different tenant');
 
