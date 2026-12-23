@@ -5,6 +5,8 @@ import { rateLimit } from 'express-rate-limit';
 import pg from 'pg';
 import argon2 from 'argon2';
 import jwt from 'jsonwebtoken';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z, ZodError } from 'zod';
 
 if (!process.env.DATABASE_URL || !process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
@@ -15,6 +17,8 @@ const app = express();
 app.disable('x-powered-by');
 app.use(helmet());
 app.use(express.json({ limit: '100kb' }));
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html', dotfiles: 'deny', etag: true, maxAge: '1h' }));
 if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
 const asyncH = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const err = (status, message) => Object.assign(new Error(message), { status });
