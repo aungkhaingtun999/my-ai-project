@@ -360,13 +360,17 @@ print(
 )
 
 
-from .services.payment_service import (
-    PaymentService,
-)
+# PaymentService is loaded lazily because its repository currently
+# initializes the Streamlit/Supabase client at import time. Keeping it out
+# of core package initialization allows isolated tests and CLI tooling to
+# import inventory/core services without production secrets.
+def __getattr__(name):
+    if name == "PaymentService":
+        from .services.payment_service import PaymentService
+        globals()[name] = PaymentService
+        return PaymentService
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-print(
-    "ERP CORE PAYMENT SERVICE: OK"
-)
 
 
 from .services.payment_qr_service import (
