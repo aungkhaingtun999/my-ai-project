@@ -26,7 +26,7 @@ if (DATABASE_URL && BOOTSTRAP_DATABASE_URL === DATABASE_URL) {
 }
 
 const email = BOOTSTRAP_EMAIL.trim().toLowerCase();
-if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254) {
+if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
   throw new Error('BOOTSTRAP_EMAIL is invalid');
 }
 
@@ -70,7 +70,7 @@ try {
     }
     await client.query('COMMIT');
     inTransaction = false;
-    process.stdout.write('Platform owner already verified; no changes made.\\n');
+    process.stdout.write('Platform owner already verified; no changes made.\n');
   } else {
     const passwordHash = await argon2.hash(BOOTSTRAP_PASSWORD, {
       type: argon2.argon2id,
@@ -84,11 +84,11 @@ try {
     }
     await client.query('COMMIT');
     inTransaction = false;
-    process.stdout.write('Platform owner created successfully. Remove bootstrap secrets immediately.\\n');
+    process.stdout.write('Platform owner created successfully. Remove bootstrap secrets immediately.\n');
   }
 } catch (error) {
   if (inTransaction) await client.query('ROLLBACK').catch(() => {});
-  process.stderr.write(`Bootstrap failed: ${error.message}\\n`);
+  process.stderr.write(`Bootstrap failed: ${error.message}\n`);
   process.exitCode = 1;
 } finally {
   await client.end().catch(() => {});
