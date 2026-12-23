@@ -128,7 +128,7 @@ export function registerPaymentRoutes(app, deps) {
     const b=parse(z.object({idempotency_key:uuid,amount_ks:money.min(1),reason:z.string().trim().min(3).max(240),reference:z.string().trim().max(160).default('')}).strict(),req.body);
     const result=await tx(req.tenantId,async c=>{
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':refund:'+b.idempotency_key]);
-      const duplicate=(await c.query('SELECT id,payment_id,order_id,amount_ks,status,reason,reference FROM payment_refunds WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key])).rows[0];
+      const duplicate=(await c.query('SELECT id,payment_id,order_id,bill_id,amount_ks,status,reason,reference FROM payment_refunds WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key])).rows[0];
       if(duplicate){if(duplicate.payment_id!==paymentId)throw err(409,'Refund idempotency key already used for another payment');return {refund:duplicate,duplicate:true};}
       const ref=(await c.query('SELECT id,order_id,bill_id FROM payments WHERE tenant_id=$1 AND id=$2',[req.tenantId,paymentId])).rows[0];
       if(!ref)throw err(404,'Payment not found');
@@ -144,7 +144,7 @@ export function registerPaymentRoutes(app, deps) {
         VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8,$9)
         RETURNING id,payment_id,order_id,bill_id,amount_ks,status,reason,reference,created_at`,
         [req.tenantId,p.order_id,paymentId,p.bill_id,b.idempotency_key,b.amount_ks,b.reason,b.reference,req.actor.id])).rows[0];
-      await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'refund.requested',p.order_id,JSON.stringify({refund_id:refund.id,payment_id:paymentId,amount_ks:b.amount_ks,reason:b.reason})]);
+      await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'refund.requested',p.order_id,JSON.stringify({refund_id:refund.id,payment_id:paymentId,bill_id:ref.bill_id,amount_ks:b.amount_ks,reason:b.reason})]);
       return {refund,duplicate:false};
     });
     res.status(result.duplicate?200:201).json(result);
