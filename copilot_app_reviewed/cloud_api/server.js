@@ -13,6 +13,7 @@ import { registerKitchenRoutes } from './kitchen-routes.js';
 import { registerPaymentRoutes } from './payment-routes.js';
 import { registerSplitBillRoutes } from './split-bill-routes.js';
 import { registerCashDrawerRoutes, requireOpenCashShiftId } from './cash-drawer-routes.js';
+import { registerStaffRoutes } from './staff-routes.js';
 
 if (!process.env.DATABASE_URL || !process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
   throw new Error('DATABASE_URL and a random JWT_SECRET of at least 32 characters are required');
@@ -38,11 +39,12 @@ const uuid = z.string().uuid();
 const tpath = z.object({ tenantId: uuid });
 const money = z.number().int().min(0).max(1000000000);
 const parse = (schema, value) => schema.parse(value);
-const tx = async (tenantId, fn) => {
+const tx = async (tenantId, fn, actorId = null) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     if (tenantId) await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    if (actorId) await client.query("SELECT set_config('app.actor_id', $1, true)", [actorId]);
     const result = await fn(client);
     await client.query('COMMIT');
     return result;
@@ -227,6 +229,7 @@ registerKitchenRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z,
 registerPaymentRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, money, tx, err, base });
 registerSplitBillRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, money, tx, err, base });
 registerCashDrawerRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, money, tx, err, base });
+registerStaffRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, tx, err, base, argon2 });
 
 const checkoutSchema = z.object({
   idempotency_key: uuid, order_type: z.enum(['dine_in', 'takeaway']), dining_table_id: uuid.nullable().default(null),
