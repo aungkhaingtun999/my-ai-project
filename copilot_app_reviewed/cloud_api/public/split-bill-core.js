@@ -55,7 +55,19 @@ export function buildSplitBillPlan(orderItems, bills, discountKs = 0) {
   shares.sort((a, b) => a.remainder === b.remainder ? a.index - b.index : (a.remainder > b.remainder ? -1 : 1));
   for (let i = 0; assigned < discountKs; i++, assigned++) shares[i].amount++;
   for (const share of shares) planned[share.index].discount_ks = share.amount;
-  for (const bill of planned) bill.total_ks = bill.subtotal_ks - bill.discount_ks;
+  for (const bill of planned) {
+    const billDiscount=BigInt(bill.discount_ks), billSubtotal=BigInt(bill.subtotal_ks || 1);
+    const itemShares=bill.allocations.map((item,index)=>{
+      const numerator=billDiscount*BigInt(item.subtotal_ks);
+      return {index,amount:Number(numerator/billSubtotal),remainder:numerator%billSubtotal};
+    });
+    let itemAssigned=itemShares.reduce((sum,x)=>sum+x.amount,0);
+    itemShares.sort((a,b)=>a.remainder===b.remainder?a.index-b.index:(a.remainder>b.remainder?-1:1));
+    for(let i=0;itemAssigned<bill.discount_ks;i++,itemAssigned++)itemShares[i].amount++;
+    for(const share of itemShares)bill.allocations[share.index].discount_ks=share.amount;
+    for(const item of bill.allocations)item.total_ks=item.subtotal_ks-item.discount_ks;
+    bill.total_ks = bill.subtotal_ks - bill.discount_ks;
+  }
   const reconciled = planned.reduce((sum, bill) => sum + bill.total_ks, 0);
   if (reconciled !== orderSubtotal - discountKs) throw new Error('Split bill total reconciliation failed');
   return planned;
