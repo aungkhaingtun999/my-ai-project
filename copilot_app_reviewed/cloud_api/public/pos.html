@@ -4,7 +4,7 @@
 <div class="top"><div><h1>Point of Sale</h1><p id="identity" class="sub">Restaurant workspace</p></div><div class="actions"><a href="/restaurant.html">Back to workspace</a><button id="logout" class="secondary" type="button">Sign out</button></div></div>
 <label for="tenant">Restaurant</label><select id="tenant"></select><p id="status" class="message" role="status" aria-live="polite"></p>
 <div class="section-heading"><h2>Menu</h2><p class="hint">Tap an item to add it to the order.</p></div><div id="menu" class="pos-menu-grid"></div>
-<div class="section-heading"><h2>Current order</h2></div><div id="cart" class="tenant-list pos-cart">No items selected.</div>
+<div class="section-heading"><h2>Open orders</h2><p class="hint">Select an order created from Floor to continue payment here.</p></div><div class="pos-form-grid"><div><label for="openOrderSelect">Existing open order</label><select id="openOrderSelect"><option value="">Create a new order</option></select></div><div class="actions"><button id="sendKitchen" class="secondary" type="button" disabled>Send order to kitchen</button></div></div><div class="section-heading"><h2>Current order</h2></div><div id="cart" class="tenant-list pos-cart">No items selected.</div>
 <div class="section-heading"><h2>Order details</h2></div><div class="pos-form-grid">
 <div><label for="orderType">Order type</label><select id="orderType"><option value="dine_in">Dine-in</option><option value="takeaway">Takeaway</option></select></div>
 <div id="tableWrap"><label for="table">Dining table</label><select id="table"></select><p class="hint" id="tableHint"></p></div>
