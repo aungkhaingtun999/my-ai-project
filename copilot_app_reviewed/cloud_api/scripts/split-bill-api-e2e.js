@@ -294,6 +294,10 @@ try {
   assert.equal(cashierCannotReadPaidOrders.status,403,'cashier cannot access manager-only paid order listing');
   const cashierCannotConfirmPayment = await request(ownerBase+'/payments/'+randomUUID()+'/confirm','POST',{},staffLogin.data.access_token);
   assert.equal(cashierCannotConfirmPayment.status,403,'cashier cannot confirm payments reserved for managers');
+  const cashierCanViewKitchenBoard = await request(ownerBase+'/kitchen/board','GET',undefined,staffLogin.data.access_token);
+  assert.equal(cashierCanViewKitchenBoard.status,200,'cashier can view the tenant kitchen display');
+  const cashierCannotCreateKitchenStation = await request(ownerBase+'/kitchen/stations','POST',{name:'Unauthorized Station'},staffLogin.data.access_token);
+  assert.equal(cashierCannotCreateKitchenStation.status,403,'cashier cannot administer kitchen stations');
   const cannotEscalateRole = await request(ownerBase+'/staff/'+createdStaff.data.id+'/role','PATCH',{role:'restaurant_admin'},ownerLogin.data.access_token);
   assert.equal(cannotEscalateRole.status,422,'tenant owner cannot assign restaurant_admin to staff');
   const cannotTargetPlatformAdmin = await request(ownerBase+'/staff/'+ownerId+'/role','PATCH',{role:'manager'},ownerLogin.data.access_token);
