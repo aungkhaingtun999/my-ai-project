@@ -45,12 +45,14 @@ export function buildSplitBillPlan(orderItems, bills, discountKs = 0) {
   for (const item of source.values()) if (item.allocated !== item.quantity) throw new RangeError('Every original order quantity must be allocated exactly once');
   if (planned.reduce((sum, bill) => sum + bill.subtotal_ks, 0) !== orderSubtotal) throw new Error('Split bill subtotal reconciliation failed');
   // Largest-remainder apportionment: integer MMK discount shares sum exactly to the order discount.
+  const denominator = BigInt(orderSubtotal || 1);
+  const discount = BigInt(discountKs);
   const shares = planned.map((bill, index) => {
-    const numerator = discountKs * bill.subtotal_ks;
-    return { index, amount: Math.floor(numerator / (orderSubtotal || 1)), remainder: numerator % (orderSubtotal || 1) };
+    const numerator = discount * BigInt(bill.subtotal_ks);
+    return { index, amount: Number(numerator / denominator), remainder: numerator % denominator };
   });
   let assigned = shares.reduce((sum, share) => sum + share.amount, 0);
-  shares.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  shares.sort((a, b) => a.remainder === b.remainder ? a.index - b.index : (a.remainder > b.remainder ? -1 : 1));
   for (let i = 0; assigned < discountKs; i++, assigned++) shares[i].amount++;
   for (const share of shares) planned[share.index].discount_ks = share.amount;
   for (const bill of planned) bill.total_ks = bill.subtotal_ks - bill.discount_ks;
