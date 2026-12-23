@@ -56,6 +56,8 @@ export function registerPaymentRoutes(app, deps) {
       const order=(await c.query("SELECT id,total_ks,status,dining_table_id FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,id])).rows[0];
       if(!order)throw err(404,'Order not found');
       if(!['open','held'].includes(order.status))throw err(409,'Only open or held orders can receive payments');
+      const split=(await c.query('SELECT id FROM order_bills WHERE tenant_id=$1 AND order_id=$2 LIMIT 1',[req.tenantId,id])).rowCount;
+      if(split)throw err(409,'This order uses split bills; collect payment against an individual bill');
       const snap=await paymentSnapshot(c,req.tenantId,id);
       if(b.amount_ks>Number(snap.available_ks))throw err(422,'Payment exceeds the unreserved remaining balance');
       const status=b.method==='cash'?'confirmed':'pending';
@@ -81,8 +83,11 @@ export function registerPaymentRoutes(app, deps) {
     const result=await tx(req.tenantId,async c=>{
       const ref=(await c.query('SELECT id,order_id,bill_id FROM payments WHERE tenant_id=$1 AND id=$2',[req.tenantId,paymentId])).rows[0];
       if(!ref)throw err(404,'Payment not found');
+      if(ref.bill_id)throw err(409,'This is a split-bill payment; use the bill payment confirmation endpoint');
       const order=(await c.query("SELECT id,total_ks,status,dining_table_id FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,ref.order_id])).rows[0];
       if(!order||!['open','held'].includes(order.status))throw err(409,'Order is not payable');
+      const split=(await c.query('SELECT id FROM order_bills WHERE tenant_id=$1 AND order_id=$2 LIMIT 1',[req.tenantId,ref.order_id])).rowCount;
+      if(split)throw err(409,'This order uses split bills; use bill payment confirmation');
       const p=(await c.query('SELECT * FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,paymentId])).rows[0];
       if(!p)throw err(404,'Payment not found');
       if(p.status==='confirmed')return {payment:p,duplicate:true};
