@@ -33,9 +33,9 @@ export function registerPaymentRoutes(app, deps) {
     const result=await tx(req.tenantId,async c=>{
       const order=await paymentSnapshot(c,req.tenantId,id);
       if(!order)throw err(404,'Order not found');
-      const payments=(await c.query(`SELECT id,method,amount_ks,received_ks,status,reference,created_at,confirmed_at
+      const payments=(await c.query(`SELECT id,bill_id,method,amount_ks,received_ks,status,reference,created_at,confirmed_at
         FROM payments WHERE tenant_id=$1 AND order_id=$2 ORDER BY created_at,id`,[req.tenantId,id])).rows;
-      const refunds=(await c.query(`SELECT id,payment_id,amount_ks,status,reason,reference,created_at,confirmed_at
+      const refunds=(await c.query(`SELECT id,payment_id,bill_id,amount_ks,status,reason,reference,created_at,confirmed_at
         FROM payment_refunds WHERE tenant_id=$1 AND order_id=$2 ORDER BY created_at,id`,[req.tenantId,id])).rows;
       return {order,payments,refunds};
     });
@@ -153,11 +153,11 @@ export function registerPaymentRoutes(app, deps) {
   app.post(base + '/refunds/:refundId/confirm',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
     const refundId=parse(uuid,req.params.refundId);
     const result=await tx(req.tenantId,async c=>{
-      const ref=(await c.query('SELECT id,order_id,payment_id FROM payment_refunds WHERE tenant_id=$1 AND id=$2',[req.tenantId,refundId])).rows[0];
+      const ref=(await c.query('SELECT id,order_id,payment_id,bill_id FROM payment_refunds WHERE tenant_id=$1 AND id=$2',[req.tenantId,refundId])).rows[0];
       if(!ref)throw err(404,'Refund not found');
       const order=(await c.query('SELECT id,status FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,ref.order_id])).rows[0];
       if(!order||!['paid','refunded'].includes(order.status))throw err(409,'Order is not refundable');
-      const payment=(await c.query('SELECT id,order_id,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,ref.payment_id])).rows[0];
+      const payment=(await c.query('SELECT id,order_id,bill_id,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,ref.payment_id])).rows[0];
       if(!payment||payment.order_id!==order.id||payment.status!=='confirmed')throw err(409,'Original payment is not confirmed');
       const refund=(await c.query('SELECT * FROM payment_refunds WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,refundId])).rows[0];
       if(!refund)throw err(404,'Refund not found');
@@ -166,7 +166,7 @@ export function registerPaymentRoutes(app, deps) {
       const reserved=(await c.query("SELECT COALESCE(SUM(amount_ks),0)::bigint AS amount FROM payment_refunds WHERE tenant_id=$1 AND payment_id=$2 AND status IN ('pending','confirmed')",[req.tenantId,payment.id])).rows[0];
       if(Number(reserved.amount)>Number(payment.amount_ks))throw err(409,'Refund reservations exceed original payment');
       const updated=(await c.query(`UPDATE payment_refunds SET status='confirmed',confirmed_by=$3,confirmed_at=now(),updated_at=now()
-        WHERE tenant_id=$1 AND id=$2 RETURNING id,payment_id,order_id,amount_ks,status,reason,reference,confirmed_at`,
+        WHERE tenant_id=$1 AND id=$2 RETURNING id,payment_id,order_id,bill_id,amount_ks,status,reason,reference,confirmed_at`,
         [req.tenantId,refundId,req.actor.id])).rows[0];
       const totals=(await c.query(`SELECT
         COALESCE((SELECT SUM(amount_ks) FROM payments WHERE tenant_id=$1 AND order_id=$2 AND status='confirmed'),0)::bigint AS paid,
@@ -174,7 +174,7 @@ export function registerPaymentRoutes(app, deps) {
       if(Number(totals.refunded)>=Number(totals.paid)){
         await c.query("UPDATE orders SET status='refunded',updated_at=now() WHERE tenant_id=$1 AND id=$2",[req.tenantId,refund.order_id]);
       }
-      await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'refund.confirmed',refund.order_id,JSON.stringify({refund_id:refundId,payment_id:payment.id,amount_ks:refund.amount_ks})]);
+      await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'refund.confirmed',refund.order_id,JSON.stringify({refund_id:refundId,payment_id:payment.id,bill_id:refund.bill_id,amount_ks:refund.amount_ks})]);
       return {refund:updated,duplicate:false,totals};
     });
     res.json(result);
