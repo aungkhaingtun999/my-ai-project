@@ -26,6 +26,7 @@ jobs:
           node --check copilot_app_reviewed/cloud_api/split-bill-routes.js
           node --check copilot_app_reviewed/cloud_api/cash-drawer-routes.js
           node --check copilot_app_reviewed/cloud_api/staff-routes.js
+          node --check copilot_app_reviewed/cloud_api/staff-routes.js
           node --check copilot_app_reviewed/cloud_api/restaurant-core-routes.js
           node --check copilot_app_reviewed/cloud_api/test/cash-drawer.test.js
           node --check copilot_app_reviewed/cloud_api/test/payment-ledger.test.js
@@ -87,6 +88,7 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/006_split_bill_ledger.sql
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/007_cash_drawer_shifts.sql
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/008_control_plane_privilege_hardening.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/009_staff_provisioning_and_audit_hardening.sql
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/009_staff_provisioning_and_audit_hardening.sql
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -c 'GRANT copilot_app_platform TO copilot_app_platform_login;'
       - name: Run real HTTP API flow against PostgreSQL
