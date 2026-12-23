@@ -5,6 +5,19 @@ export function registerSplitBillRoutes(app, deps) {
   const { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, money, tx, err, base } = deps;
   const roles = requireRoles('restaurant_admin','manager','cashier');
 
+  app.get(base + '/orders/:id/bill-source', actor, tenantGuard, roles, asyncH(async(req,res)=>{
+    const orderId=parse(uuid,req.params.id);
+    const result=await tx(req.tenantId,async c=>{
+      const order=(await c.query(`SELECT id,order_number,status,subtotal_ks,discount_ks,total_ks FROM orders
+        WHERE tenant_id=$1 AND id=$2`,[req.tenantId,orderId])).rows[0];
+      if(!order)throw err(404,'Order not found');
+      const items=(await c.query(`SELECT id::text AS id,name_snapshot,quantity,unit_price_ks
+        FROM order_items WHERE tenant_id=$1 AND order_id=$2 ORDER BY id`,[req.tenantId,orderId])).rows;
+      return {order,items};
+    });
+    res.json(result);
+  }));
+
   app.get(base + '/orders/:id/bills', actor, tenantGuard, roles, asyncH(async(req,res)=>{
     const orderId=parse(uuid,req.params.id);
     const result=await tx(req.tenantId,async c=>{
