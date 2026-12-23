@@ -16,7 +16,7 @@ export function registerCashDrawerRoutes(app, deps) {
 
   async function snapshot(c, tenantId, shiftId, lock = false) {
     const shift = (await c.query(
-      'SELECT id,cashier_id,status,opening_cash_ks,opened_at,closed_at,expected_cash_ks,counted_cash_ks,variance_ks,close_note FROM cash_drawer_shifts WHERE tenant_id=$1 AND id=$2' + (lock ? ' FOR UPDATE' : ''),
+      'SELECT id,cashier_id,status,opening_cash_ks,opened_at,closed_at,expected_cash_ks,counted_cash_ks,variance_ks,close_note,approval_status,approved_by,approved_at,approval_note FROM cash_drawer_shifts WHERE tenant_id=$1 AND id=$2' + (lock ? ' FOR UPDATE' : ''),
       [tenantId, shiftId]
     )).rows[0];
     if (!shift) throw err(404,'Cashier shift not found');
@@ -89,6 +89,35 @@ export function registerCashDrawerRoutes(app, deps) {
     res.json(result);
   }));
 
+  app.get(base+'/cash-drawer/approvals/pending',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
+    const rows=await tx(req.tenantId,async c=>(await c.query(`SELECT s.id,s.cashier_id,u.full_name AS cashier_name,s.opening_cash_ks,s.expected_cash_ks,
+      s.counted_cash_ks,s.variance_ks,s.closed_at,s.close_note
+      FROM cash_drawer_shifts s JOIN users u ON u.id=s.cashier_id
+      WHERE s.tenant_id=$1 AND s.status='closed' AND s.approval_status='pending'
+      ORDER BY s.closed_at ASC LIMIT 100`,[req.tenantId])).rows);
+    res.json(rows);
+  }));
+
+  app.post(base+'/cash-drawer/shifts/:id/approve',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
+    const id=parse(uuid,req.params.id);
+    const b=parse(z.object({approval_note:z.string().trim().max(500).default('')}).strict(),req.body??{});
+    const result=await tx(req.tenantId,async c=>{
+      const shift=(await c.query('SELECT id,cashier_id,status,approval_status,variance_ks FROM cash_drawer_shifts WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,id])).rows[0];
+      if(!shift)throw err(404,'Cashier shift not found');
+      if(shift.cashier_id===req.actor.id)throw err(403,'A different manager must approve this shift variance');
+      if(shift.status!=='closed'||shift.approval_status!=='pending')throw err(409,'Shift does not require approval');
+      const approved=(await c.query(`UPDATE cash_drawer_shifts SET approval_status='approved',approved_by=$3,approved_at=now(),approval_note=$4
+        WHERE tenant_id=$1 AND id=$2 AND approval_status='pending'
+        RETURNING id,approval_status,approved_by,approved_at,approval_note,variance_ks`,
+        [req.tenantId,id,req.actor.id,b.approval_note])).rows[0];
+      if(!approved)throw err(409,'Shift approval state changed');
+      await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',
+        [req.tenantId,req.actor.id,'cash_drawer.shift_variance_approved',id,JSON.stringify({variance_ks:shift.variance_ks,approval_note:b.approval_note})]);
+      return approved;
+    });
+    res.json(result);
+  }));
+
   app.post(base+'/cash-drawer/shifts/:id/close',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id);
     const b=parse(z.object({counted_cash_ks:money,close_note:z.string().trim().max(500).default('')}).strict(),req.body);
@@ -98,9 +127,9 @@ export function registerCashDrawerRoutes(app, deps) {
       if(s.status==='closed')return {...s,duplicate:true};
       const expected=s.calculated_expected_cash_ks,variance=b.counted_cash_ks-expected;
       const closed=(await c.query(`UPDATE cash_drawer_shifts SET status='closed',closed_at=now(),closed_by=$3,
-        expected_cash_ks=$4,counted_cash_ks=$5,variance_ks=$6,close_note=$7
+        expected_cash_ks=$4,counted_cash_ks=$5,variance_ks=$6,close_note=$7,approval_status=CASE WHEN $6=0 THEN 'not_required' ELSE 'pending' END
         WHERE tenant_id=$1 AND id=$2 AND status='open'
-        RETURNING id,status,expected_cash_ks,counted_cash_ks,variance_ks,closed_at,close_note`,
+        RETURNING id,status,expected_cash_ks,counted_cash_ks,variance_ks,closed_at,close_note,approval_status`,
         [req.tenantId,id,req.actor.id,expected,b.counted_cash_ks,variance,b.close_note])).rows[0];
       if(!closed)throw err(409,'Shift was already closed');
       await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',
