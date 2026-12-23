@@ -18,6 +18,13 @@ if (!process.env.DATABASE_URL || !process.env.JWT_SECRET || process.env.JWT_SECR
   throw new Error('DATABASE_URL and a random JWT_SECRET of at least 32 characters are required');
 }
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000, idleTimeoutMillis: 10000 });
+const platformPool = process.env.PLATFORM_DATABASE_URL
+  ? new pg.Pool({ connectionString: process.env.PLATFORM_DATABASE_URL, max: 2, connectionTimeoutMillis: 5000, idleTimeoutMillis: 10000, application_name: 'dinecloud-platform-control-plane' })
+  : null;
+const requirePlatformPool = () => {
+  if (!platformPool) throw err(503, 'Platform control-plane database connection is not configured');
+  return platformPool;
+};
 const app = express();
 app.disable('x-powered-by');
 app.use(helmet());
@@ -105,16 +112,29 @@ app.post('/v1/owner/tenants', actor, owner, asyncH(async (req, res) => {
   }).strict(), req.body);
   if (new Date(body.period_end) <= new Date()) throw err(422, 'period_end must be in the future');
   const hash = await argon2.hash(body.admin_password, { type: argon2.argon2id });
+  const controlPlane = requirePlatformPool();
   const result = await tx(null, async client => {
-    try {
-      return (await client.query(
-        'SELECT * FROM public.platform_create_tenant($1,$2,$3,$4,$5,$6,$7,$8)',
-        [req.actor.id, body.name, body.slug, body.plan, body.period_end, body.admin_email, hash, body.admin_name]
-      )).rows[0];
-    } catch (error) {
-      if (error.code === '23505') throw err(409, 'Admin email or tenant slug already exists');
-      throw error;
-    }
+    const tenant = (await client.query(
+      'INSERT INTO tenants(name,slug) VALUES($1,$2) RETURNING id,name,slug,status',
+      [body.name, body.slug]
+    )).rows[0];
+    await client.query(
+      'INSERT INTO subscriptions(tenant_id,plan,status,current_period_end) VALUES($1,$2,$3,$4)',
+      [tenant.id, body.plan, 'active', body.period_end]
+    );
+    const user = (await client.query(
+      'INSERT INTO users(email,password_hash,full_name) VALUES(lower($1),$2,$3) ON CONFLICT DO NOTHING RETURNING id',
+      [body.admin_email, hash, body.admin_name]
+    )).rows[0];
+    if (!user) throw err(409, 'Admin email already exists');
+    await client.query(
+      'INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,$3)',
+      [tenant.id, user.id, 'restaurant_admin']
+    );
+    return tenant;
+  }).catch(error => {
+    if (error.code === '23505') throw err(409, 'Admin email or tenant slug already exists');
+    throw error;
   });
   res.status(201).json(result);
 }));
@@ -124,18 +144,22 @@ app.patch('/v1/owner/tenants/:id', actor, owner, asyncH(async (req, res) => {
     status: z.enum(['active', 'suspended', 'closed']).optional(), plan: z.enum(['starter', 'pro', 'enterprise']).optional(),
     subscription_status: z.enum(['trialing', 'active', 'past_due', 'canceled']).optional(), period_end: z.string().datetime({ offset: true }).optional()
   }).strict().refine(value => Object.keys(value).length > 0), req.body);
+  const controlPlane = requirePlatformPool();
   const result = await tx(null, async client => {
-    try {
-      const row = await client.query(
-        'SELECT * FROM public.platform_update_tenant($1,$2,$3,$4,$5,$6)',
-        [req.actor.id, id, body.status || null, body.plan || null, body.subscription_status || null, body.period_end || null]
-      );
-      if (!row.rowCount) throw err(404, 'Tenant not found');
-      return row.rows[0];
-    } catch (error) {
-      if (error.code === 'P0002') throw err(404, 'Tenant not found');
-      throw error;
-    }
+    if (body.status) await client.query(
+      'UPDATE tenants SET status=$2,updated_at=now() WHERE id=$1',
+      [id, body.status]
+    );
+    if (body.plan || body.subscription_status || body.period_end) await client.query(
+      'UPDATE subscriptions SET plan=COALESCE($2,plan),status=COALESCE($3,status),current_period_end=COALESCE($4,current_period_end) WHERE tenant_id=$1',
+      [id, body.plan || null, body.subscription_status || null, body.period_end || null]
+    );
+    const row = await client.query(
+      'SELECT t.id,t.status,s.plan,s.status AS subscription_status,s.current_period_end FROM tenants t JOIN subscriptions s ON s.tenant_id=t.id WHERE t.id=$1',
+      [id]
+    );
+    if (!row.rowCount) throw err(404, 'Tenant not found');
+    return row.rows[0];
   });
   res.json(result);
 }));
@@ -245,6 +269,6 @@ app.use((error, req, res, next) => {
 });
 const port = Number(process.env.PORT || 8080);
 const server = app.listen(port, () => console.log(`DineCloud API listening on :${port}`));
-async function shutdown() { server.close(); await pool.end(); }
+async function shutdown() { server.close(); await pool.end(); if (platformPool) await platformPool.end(); }
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
