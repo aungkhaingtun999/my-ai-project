@@ -116,7 +116,7 @@ import { calculatePosTotals } from './pos-core.js';
  function reportCell(doc,tag,value){const e=doc.createElement(tag);e.textContent=String(value??'—');return e;}
  async function printShiftZReport(shiftId){
   const r=await api(base()+'/cash-drawer/shifts/'+encodeURIComponent(shiftId)+'/z-report');
-  const w=window.open('','_blank','noopener,noreferrer');if(!w)throw new Error('Allow pop-ups to print the Z-Report.');
+  const w=window.open('','_blank');if(!w)throw new Error('Allow pop-ups to print the Z-Report.');
   const d=w.document;d.title='DineCloud Z-Report';
   const style=d.createElement('style');style.textContent='body{font:14px Arial,sans-serif;color:#111;margin:24px}h1,h2{margin:0 0 10px}p{margin:5px 0}.meta{margin:16px 0}.totals{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{border:1px solid #bbb;padding:7px;text-align:left}th{background:#eee}.amount{text-align:right}@media print{button{display:none}}';
   d.head.append(style);const root=d.createElement('main');d.body.append(root);
