@@ -24,6 +24,8 @@ jobs:
           node --check copilot_app_reviewed/cloud_api/kitchen-routes.js
           node --check copilot_app_reviewed/cloud_api/payment-routes.js
           node --check copilot_app_reviewed/cloud_api/test/payment-ledger.test.js
+          node --check copilot_app_reviewed/cloud_api/test/split-bill.test.js
+          node --check copilot_app_reviewed/cloud_api/public/split-bill-core.js
           node --check copilot_app_reviewed/cloud_api/bootstrap-owner.js
           node --check copilot_app_reviewed/cloud_api/public/app.js
           node --check copilot_app_reviewed/cloud_api/public/restaurant.js
