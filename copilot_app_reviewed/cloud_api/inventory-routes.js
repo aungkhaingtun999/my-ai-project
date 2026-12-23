@@ -214,6 +214,28 @@ export function registerInventoryRoutes(app,deps){
   const rows=await tx(req.tenantId,req.actor.id,async c=>(await c.query('SELECT i.id AS ingredient_id,i.name,i.base_unit,COALESCE(SUM(b.remaining_quantity) FILTER(WHERE b.expiry_date IS NULL OR b.expiry_date>=CURRENT_DATE),0) AS available_quantity,COALESCE(SUM(b.remaining_quantity) FILTER(WHERE b.expiry_date<CURRENT_DATE),0) AS expired_quantity FROM inventory_ingredients i LEFT JOIN inventory_batches b ON b.tenant_id=i.tenant_id AND b.ingredient_id=i.id WHERE i.tenant_id=$1 GROUP BY i.id,i.name,i.base_unit ORDER BY i.name',[req.tenantId])).rows);
   res.json(rows);
  }));
+ app.get(base+'/inventory/recipe-costs',actor,tenantGuard,managers,asyncH(async(req,res)=>{
+  const rows=await tx(req.tenantId,req.actor.id,async c=>(await c.query(`
+   SELECT r.id AS recipe_id,r.menu_item_id,m.name AS menu_item_name,r.yield_quantity,
+    COALESCE(SUM(rl.quantity_per_yield * COALESCE(costs.weighted_unit_cost_ks,0)),0)::numeric(20,3) AS estimated_cost_per_yield_ks,
+    jsonb_agg(jsonb_build_object('ingredient_id',i.id,'ingredient_name',i.name,'base_unit',i.base_unit,
+      'quantity_per_yield',rl.quantity_per_yield,'weighted_unit_cost_ks',COALESCE(costs.weighted_unit_cost_ks,0),
+      'estimated_line_cost_ks',rl.quantity_per_yield*COALESCE(costs.weighted_unit_cost_ks,0))) AS lines
+   FROM inventory_recipes r
+   JOIN menu_items m ON m.tenant_id=r.tenant_id AND m.id=r.menu_item_id
+   JOIN inventory_recipe_lines rl ON rl.tenant_id=r.tenant_id AND rl.recipe_id=r.id
+   JOIN inventory_ingredients i ON i.tenant_id=rl.tenant_id AND i.id=rl.ingredient_id
+   LEFT JOIN LATERAL (
+    SELECT CASE WHEN SUM(b.remaining_quantity)>0
+      THEN SUM(b.remaining_quantity*b.unit_cost_ks)::numeric/SUM(b.remaining_quantity)
+      ELSE 0 END AS weighted_unit_cost_ks
+    FROM inventory_batches b WHERE b.tenant_id=i.tenant_id AND b.ingredient_id=i.id
+      AND b.remaining_quantity>0 AND (b.expiry_date IS NULL OR b.expiry_date>=CURRENT_DATE)
+   ) costs ON true
+   WHERE r.tenant_id=$1 AND r.is_active=true
+   GROUP BY r.id,m.id ORDER BY m.name`,[req.tenantId])).rows);
+  res.json(rows);
+ }));
  app.get(base+'/inventory/movements',actor,tenantGuard,managers,asyncH(async(req,res)=>{
   const rows=await tx(req.tenantId,req.actor.id,async c=>(await c.query('SELECT m.id,m.ingredient_id,i.name AS ingredient_name,m.batch_id,b.batch_code,m.movement_type,m.quantity_delta,m.reference_id,m.created_at FROM inventory_movements m JOIN inventory_ingredients i ON i.tenant_id=m.tenant_id AND i.id=m.ingredient_id JOIN inventory_batches b ON b.tenant_id=m.tenant_id AND b.id=m.batch_id WHERE m.tenant_id=$1 ORDER BY m.created_at DESC,m.id DESC LIMIT 500',[req.tenantId])).rows);
   res.json(rows);
