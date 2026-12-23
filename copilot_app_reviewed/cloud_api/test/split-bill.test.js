@@ -20,6 +20,8 @@ test('item allocations preserve source quantities and reconcile discount exactly
 test('rejects under-allocation and over-allocation', () => {
   const item=[{id:'x',quantity:2,unit_price_ks:100}];
   assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:0}]}]),/Invalid bill item/);
+  assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:0}]}]),/Invalid bill item/);
+  assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:0}]}]),/Invalid bill item/);
   assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:2}]},{label:'B',allocations:[{order_item_id:'x',quantity:1}]}]),/exceed/);
   assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:0}]}]),/Invalid bill item/);
 });
