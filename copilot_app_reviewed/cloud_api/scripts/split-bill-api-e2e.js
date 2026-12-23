@@ -105,6 +105,11 @@ try {
       can_verify_context:true,
       can_configure_context_secret:false
     },'runtime role must have only the restricted staff provisioning capability and append-only audit access');
+    await assert.rejects(
+      apiProbe.query('SELECT secret FROM public.app_context_secret'),
+      error => error.code === '42501',
+      'runtime role must not read the HMAC signing secret'
+    );
     await apiProbe.query('BEGIN');
     await apiProbe.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
     await apiProbe.query("SELECT set_config('app.actor_id',$1,true)",[userId]);
@@ -238,6 +243,18 @@ try {
   assert.equal(deactivatedStaff.data.active,false);
   const deactivatedMembership = await admin.query('SELECT active FROM memberships WHERE tenant_id=$1 AND user_id=$2',[createdTenant.data.id,createdStaff.data.id]);
   assert.equal(deactivatedMembership.rows[0].active,false,'deactivation preserves the membership row');
+  const staleExp = Math.floor(Date.now()/1000)+60;
+  const stalePayload = createdTenant.data.id+'.'+createdStaff.data.id+'.'+staleExp;
+  const staleContext = stalePayload+'.'+createHmac('sha256',tenantContextSecret).update(stalePayload).digest('hex');
+  const staleProbe = new pg.Client({ connectionString: apiUrl });
+  await staleProbe.connect();
+  try {
+    await staleProbe.query('BEGIN');
+    await staleProbe.query("SELECT set_config('app.context_token',$1,true)",[staleContext]);
+    const staleRows = await staleProbe.query('SELECT id FROM menu_items WHERE tenant_id=$1',[createdTenant.data.id]);
+    assert.equal(staleRows.rowCount,0,'a valid but deactivated staff context must lose database access immediately');
+    await staleProbe.query('ROLLBACK');
+  } finally { await staleProbe.end(); }
   const staffAfterDeactivation = await request(ownerBase+'/menu','GET',undefined,staffLogin.data.access_token);
   assert.equal(staffAfterDeactivation.status,403,'deactivated staff must lose tenant access');
   const staffAudit = await request(ownerBase+'/staff/audit','GET',undefined,ownerLogin.data.access_token);
