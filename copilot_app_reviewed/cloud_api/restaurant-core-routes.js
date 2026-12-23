@@ -1,4 +1,8 @@
 // DineCloud Batch 1 restaurant floor and open-order routes.
+export function canUseLegacyCheckout(splitBillCount) {
+  return Number.isSafeInteger(splitBillCount) && splitBillCount === 0;
+}
+
 export function registerRestaurantCoreRoutes(app, deps) {
   const { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, money, tx, err, base } = deps;
   const staffRoles = requireRoles('restaurant_admin', 'manager', 'cashier', 'waiter');
@@ -113,6 +117,8 @@ export function registerRestaurantCoreRoutes(app, deps) {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':checkout:'+id]);
       const order=(await c.query('SELECT id,order_number,status,total_ks,dining_table_id FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,id])).rows[0];
       if(!order)throw err(404,'Order not found');
+      const splitBills=await c.query('SELECT id FROM order_bills WHERE tenant_id=$1 AND order_id=$2 LIMIT 1',[req.tenantId,id]);
+      if(!canUseLegacyCheckout(splitBills.rowCount))throw err(409,'This order uses split bills; collect payment against an individual bill');
       if(order.status==='paid'){
         const payment=(await c.query('SELECT amount_ks,received_ks FROM payments WHERE tenant_id=$1 AND order_id=$2',[req.tenantId,id])).rows[0];
         if(payment)return {id:order.id,order_number:order.order_number,status:order.status,total_ks:order.total_ks,change_ks:Number(payment.received_ks)-Number(payment.amount_ks),duplicate:true};
