@@ -8,7 +8,7 @@ export function registerSplitBillRoutes(app, deps) {
 
   app.get(base + '/orders/:id/bill-source', actor, tenantGuard, roles, asyncH(async(req,res)=>{
     const orderId=parse(uuid,req.params.id);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const order=(await c.query(`SELECT id,order_number,status,subtotal_ks,discount_ks,total_ks FROM orders
         WHERE tenant_id=$1 AND id=$2`,[req.tenantId,orderId])).rows[0];
       if(!order)throw err(404,'Order not found');
@@ -21,7 +21,7 @@ export function registerSplitBillRoutes(app, deps) {
 
   app.get(base + '/orders/:id/bills', actor, tenantGuard, roles, asyncH(async(req,res)=>{
     const orderId=parse(uuid,req.params.id);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const order=(await c.query('SELECT id,order_number,status,total_ks FROM orders WHERE tenant_id=$1 AND id=$2',[req.tenantId,orderId])).rows[0];
       if(!order)throw err(404,'Order not found');
       const bills=(await c.query(`SELECT id,bill_number,label,status,subtotal_ks,discount_ks,total_ks,created_at,paid_at
@@ -43,7 +43,7 @@ export function registerSplitBillRoutes(app, deps) {
         order_item_id:uuid,quantity:z.number().int().min(1).max(1000)
       }).strict()).min(1)}).strict()).min(2).max(100)
     }).strict(),req.body);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const order=(await c.query(`SELECT id,total_ks,discount_ks,status,dining_table_id FROM orders
         WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,[req.tenantId,orderId])).rows[0];
       if(!order)throw err(404,'Order not found');
@@ -91,7 +91,7 @@ export function registerSplitBillRoutes(app, deps) {
         if(v.method!=='cash'&&v.received_ks!==v.amount_ks)ctx.addIssue({code:'custom',path:['received_ks'],message:'Non-cash received amount must equal payment amount'});
         if(v.method!=='cash'&&!v.reference)ctx.addIssue({code:'custom',path:['reference'],message:'Reference is required'});
       }),req.body);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':bill-payment:'+body.idempotency_key]);
       const duplicate=(await c.query(`SELECT id,bill_id,order_id,method,amount_ks,received_ks,status,reference
         FROM payments WHERE tenant_id=$1 AND idempotency_key=$2`,[req.tenantId,body.idempotency_key])).rows[0];
@@ -140,7 +140,7 @@ export function registerSplitBillRoutes(app, deps) {
   app.post(base + '/bill-payments/:paymentId/confirm',actor,tenantGuard,requireRoles('restaurant_admin','manager'),asyncH(async(req,res)=>{
     const paymentId=parse(uuid,req.params.paymentId);
     const body=parse(z.object({reference:z.string().trim().max(160).optional()}).strict(),req.body??{});
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const ref=(await c.query('SELECT order_id,bill_id FROM payments WHERE tenant_id=$1 AND id=$2',[req.tenantId,paymentId])).rows[0];
       if(!ref||!ref.bill_id)throw err(404,'Bill payment not found');
       const order=(await c.query('SELECT id,total_ks,status,dining_table_id FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,ref.order_id])).rows[0];
