@@ -15,6 +15,7 @@ const crossTenantMenuId = randomUUID();
 const userId = randomUUID();
 const managerId = randomUUID();
 const cashierId = randomUUID();
+const ownerId = randomUUID();
 const tableId = randomUUID();
 const menuId = randomUUID();
 const orderId = randomUUID();
@@ -23,6 +24,7 @@ const orderItemB = randomUUID();
 const token = jwt.sign({}, secret, { algorithm: 'HS256', issuer: 'dinecloud-api', subject: userId, expiresIn: '10m' });
 const managerToken = jwt.sign({}, secret, { algorithm: 'HS256', issuer: 'dinecloud-api', subject: managerId, expiresIn: '10m' });
 const cashierToken = jwt.sign({}, secret, { algorithm: 'HS256', issuer: 'dinecloud-api', subject: cashierId, expiresIn: '10m' });
+const ownerToken = jwt.sign({}, secret, { algorithm: 'HS256', issuer: 'dinecloud-api', subject: ownerId, expiresIn: '10m' });
 const child = spawn(process.execPath, ['server.js'], {
   cwd: new URL('..', import.meta.url),
   env: { ...process.env, DATABASE_URL: apiUrl, JWT_SECRET: secret, PORT: '18991' },
@@ -61,6 +63,7 @@ try {
   await admin.query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'manager')", [tenantId,managerId]);
   await admin.query('INSERT INTO users(id,email,password_hash,full_name) VALUES($1,$2,$3,$4)', [cashierId, 'cashier-' + cashierId + '@example.test', 'not-used-by-jwt-test', 'CI Cashier']);
   await admin.query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'cashier')", [tenantId,cashierId]);
+  await admin.query('INSERT INTO users(id,email,password_hash,full_name,platform_admin) VALUES($1,$2,$3,$4,true)', [ownerId, 'owner-' + ownerId + '@example.test', 'not-used-by-jwt-test', 'CI Platform Owner']);
   await admin.query('INSERT INTO dining_tables(id,tenant_id,label) VALUES($1,$2,$3)', [tableId,tenantId,'CI-1']);
   await admin.query('INSERT INTO menu_items(id,tenant_id,name,price_ks) VALUES($1,$2,$3,1000)', [menuId,tenantId,'CI Item']);
   await admin.query(`INSERT INTO orders(id,tenant_id,idempotency_key,created_by,dining_table_id,order_type,status,subtotal_ks,discount_ks,total_ks)
@@ -81,12 +84,56 @@ try {
     const isolated = await apiProbe.query('SELECT id FROM menu_items WHERE tenant_id=$1',[crossTenantId]);
     assert.equal(isolated.rowCount,0,'RLS must hide another tenant menu row even with a direct runtime-role query');
     await apiProbe.query('ROLLBACK');
+
+    await assert.rejects(
+      apiProbe.query('UPDATE users SET platform_admin=true WHERE id=$1',[userId]),
+      error => error.code === '42501',
+      'runtime role must not promote a user to platform admin'
+    );
+    await assert.rejects(
+      apiProbe.query('DELETE FROM memberships WHERE tenant_id=$1 AND user_id=$2',[tenantId,userId]),
+      error => error.code === '42501',
+      'runtime role must not delete memberships directly'
+    );
+    await assert.rejects(
+      apiProbe.query('UPDATE tenants SET status=\'suspended\' WHERE id=$1',[tenantId]),
+      error => error.code === '42501',
+      'runtime role must not mutate tenant control-plane records directly'
+    );
+    await assert.rejects(
+      apiProbe.query('INSERT INTO users(email,password_hash,full_name) VALUES($1,$2,$3)', ['intruder@example.test','x','Intruder']),
+      error => error.code === '42501',
+      'runtime role must not insert users directly'
+    );
+    await assert.rejects(
+      apiProbe.query("SELECT * FROM public.platform_create_tenant($1,$2,$3,$4,$5,$6,$7,$8)", [
+        userId,'Forbidden Tenant','forbidden-'+userId.slice(0,8),'starter',new Date(Date.now()+86400000).toISOString(),
+        'forbidden-'+userId+'@example.test','argon2-hash-placeholder','Forbidden Admin'
+      ]),
+      error => error.code === '42501',
+      'privileged function must independently verify platform owner identity'
+    );
   } catch (error) {
     await apiProbe.query('ROLLBACK').catch(()=>{});
     throw error;
   } finally {
     await apiProbe.end();
   }
+
+  const createdTenant = await request('/v1/owner/tenants','POST',{
+    name:'CI Provisioned Tenant',slug:'ci-provisioned-'+ownerId.slice(0,8),plan:'starter',
+    period_end:new Date(Date.now()+30*86400000).toISOString(),
+    admin_email:'provisioned-'+ownerId+'@example.test',admin_name:'CI Provisioned Admin',
+    admin_password:'CI-only-strong-password-2026'
+  },ownerToken);
+  assert.equal(createdTenant.status,201,JSON.stringify(createdTenant.data));
+  const updatedTenant = await request('/v1/owner/tenants/'+createdTenant.data.id,'PATCH',{
+    status:'suspended',plan:'pro',subscription_status:'past_due'
+  },ownerToken);
+  assert.equal(updatedTenant.status,200,JSON.stringify(updatedTenant.data));
+  assert.equal(updatedTenant.data.status,'suspended');
+  assert.equal(updatedTenant.data.plan,'pro');
+  assert.equal(updatedTenant.data.subscription_status,'past_due');
   const split = await request(base + '/orders/' + orderId + '/bills', 'POST', { bills: [
     { label: 'Guest 1', allocations: [{ order_item_id: orderItemA, quantity: 1 }] },
     { label: 'Guest 2', allocations: [{ order_item_id: orderItemA, quantity: 1 }, { order_item_id: orderItemB, quantity: 1 }] }
