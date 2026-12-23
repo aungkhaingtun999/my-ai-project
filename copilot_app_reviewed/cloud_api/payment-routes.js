@@ -1,3 +1,4 @@
+import { requireOpenCashShiftId } from './cash-drawer-routes.js';
 // DineCloud Batch 3A/3B: multi-tender payment and append-only refund ledger.
 export function canRefund(amount, refundable) {
   return Number.isSafeInteger(amount) && amount > 0 &&
@@ -61,10 +62,11 @@ export function registerPaymentRoutes(app, deps) {
       const snap=await paymentSnapshot(c,req.tenantId,id);
       if(b.amount_ks>Number(snap.available_ks))throw err(422,'Payment exceeds the unreserved remaining balance');
       const status=b.method==='cash'?'confirmed':'pending';
-      const payment=(await c.query(`INSERT INTO payments(tenant_id,order_id,method,amount_ks,received_ks,status,idempotency_key,reference,confirmed_by,confirmed_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $6='confirmed' THEN now() ELSE NULL END)
-        RETURNING id,method,amount_ks,received_ks,status,reference,created_at,confirmed_at`,
-        [req.tenantId,id,b.method,b.amount_ks,b.received_ks,status,b.idempotency_key,b.reference,status==='confirmed'?req.actor.id:null])).rows[0];
+      const shiftId=status==='confirmed'&&b.method==='cash'?await requireOpenCashShiftId(c,req.tenantId,req.actor.id):null;
+      const payment=(await c.query(`INSERT INTO payments(tenant_id,order_id,method,amount_ks,received_ks,status,idempotency_key,reference,confirmed_by,confirmed_at,shift_id)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $6='confirmed' THEN now() ELSE NULL END,$10)
+        RETURNING id,method,amount_ks,received_ks,status,reference,shift_id,created_at,confirmed_at`,
+        [req.tenantId,id,b.method,b.amount_ks,b.received_ks,status,b.idempotency_key,b.reference,status==='confirmed'?req.actor.id:null,shiftId])).rows[0];
       let updated=await paymentSnapshot(c,req.tenantId,id);
       if(Number(updated.paid_ks)===Number(updated.total_ks)){
         await c.query("UPDATE orders SET status='paid',closed_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2",[req.tenantId,id]);
@@ -134,7 +136,7 @@ export function registerPaymentRoutes(app, deps) {
       if(!ref)throw err(404,'Payment not found');
       const order=(await c.query("SELECT id,status FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,ref.order_id])).rows[0];
       if(!order||!['paid','refunded'].includes(order.status))throw err(409,'Only paid orders can be refunded');
-      const p=(await c.query("SELECT id,order_id,bill_id,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,paymentId])).rows[0];
+      const p=(await c.query("SELECT id,order_id,bill_id,method,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,paymentId])).rows[0];
       if(!p||p.order_id!==order.id)throw err(409,'Payment order changed during refund');
       if(p.status!=='confirmed')throw err(409,'Only confirmed payments can be refunded');
       const reserved=(await c.query("SELECT COALESCE(SUM(amount_ks),0)::bigint AS amount FROM payment_refunds WHERE tenant_id=$1 AND payment_id=$2 AND status IN ('pending','confirmed')",[req.tenantId,paymentId])).rows[0];
