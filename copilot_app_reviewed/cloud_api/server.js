@@ -15,6 +15,7 @@ import { registerPaymentRoutes } from './payment-routes.js';
 import { registerSplitBillRoutes } from './split-bill-routes.js';
 import { registerCashDrawerRoutes, requireOpenCashShiftId } from './cash-drawer-routes.js';
 import { registerStaffRoutes } from './staff-routes.js';
+import { registerInventoryRoutes } from './inventory-routes.js';
 
 if (!process.env.DATABASE_URL || !process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
   throw new Error('DATABASE_URL and a random JWT_SECRET of at least 32 characters are required');
@@ -251,6 +252,7 @@ registerPaymentRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z,
 registerSplitBillRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, money, tx, err, base });
 registerCashDrawerRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, money, tx, err, base });
 registerStaffRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, tx, err, base, argon2 });
+registerInventoryRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, tx, err, base });
 
 const checkoutSchema = z.object({
   idempotency_key: uuid, order_type: z.enum(['dine_in', 'takeaway']), dining_table_id: uuid.nullable().default(null),
