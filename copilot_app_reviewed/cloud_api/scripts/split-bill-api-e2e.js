@@ -10,6 +10,8 @@ const admin = new Pool({ connectionString: process.env.TEST_ADMIN_DATABASE_URL }
 const apiUrl = process.env.TEST_API_DATABASE_URL;
 const secret = 'ci-only-dinecloud-jwt-secret-32-chars-minimum';
 const tenantId = randomUUID();
+const crossTenantId = randomUUID();
+const crossTenantMenuId = randomUUID();
 const userId = randomUUID();
 const managerId = randomUUID();
 const cashierId = randomUUID();
@@ -49,6 +51,9 @@ async function waitForServer() {
 }
 try {
   await admin.query('INSERT INTO tenants(id,name,slug) VALUES($1,$2,$3)', [tenantId, 'CI DineCloud Test', 'ci-dinecloud-' + tenantId.slice(0,8)]);
+  await admin.query('INSERT INTO tenants(id,name,slug) VALUES($1,$2,$3)', [crossTenantId, 'CI Cross Tenant', 'ci-cross-' + crossTenantId.slice(0,8)]);
+  await admin.query("INSERT INTO subscriptions(tenant_id,plan,status,current_period_end) VALUES($1,'pro','active',now()+interval '30 days')", [crossTenantId]);
+  await admin.query('INSERT INTO menu_items(id,tenant_id,name,price_ks) VALUES($1,$2,$3,777)', [crossTenantMenuId,crossTenantId,'Other Tenant Secret Item']);
   await admin.query("INSERT INTO subscriptions(tenant_id,plan,status,current_period_end) VALUES($1,'pro','active',now()+interval '30 days')", [tenantId]);
   await admin.query('INSERT INTO users(id,email,password_hash,full_name) VALUES($1,$2,$3,$4)', [userId, 'ci-' + userId + '@example.test', 'not-used-by-jwt-test', 'CI Manager']);
   await admin.query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'restaurant_admin')", [tenantId,userId]);
@@ -66,6 +71,22 @@ try {
 
   await waitForServer();
   const base = '/v1/tenants/' + tenantId;
+  const crossTenantApi = await request('/v1/tenants/' + crossTenantId + '/menu');
+  assert.equal(crossTenantApi.status,403,'a tenant member must not access another tenant API');
+  const apiProbe = new pg.Client({ connectionString: apiUrl });
+  await apiProbe.connect();
+  try {
+    await apiProbe.query('BEGIN');
+    await apiProbe.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
+    const isolated = await apiProbe.query('SELECT id FROM menu_items WHERE tenant_id=$1',[crossTenantId]);
+    assert.equal(isolated.rowCount,0,'RLS must hide another tenant menu row even with a direct runtime-role query');
+    await apiProbe.query('ROLLBACK');
+  } catch (error) {
+    await apiProbe.query('ROLLBACK').catch(()=>{});
+    throw error;
+  } finally {
+    await apiProbe.end();
+  }
   const split = await request(base + '/orders/' + orderId + '/bills', 'POST', { bills: [
     { label: 'Guest 1', allocations: [{ order_item_id: orderItemA, quantity: 1 }] },
     { label: 'Guest 2', allocations: [{ order_item_id: orderItemA, quantity: 1 }, { order_item_id: orderItemB, quantity: 1 }] }
