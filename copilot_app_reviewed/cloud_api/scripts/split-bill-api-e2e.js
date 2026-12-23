@@ -350,6 +350,61 @@ try {
   const duplicateOwnerCheckout = await request(ownerBase+'/orders/checkout','POST',ownerCheckoutBody,ownerLogin.data.access_token);
   assert.equal(duplicateOwnerCheckout.status,200,JSON.stringify(duplicateOwnerCheckout.data));
   assert.equal(duplicateOwnerCheckout.data.duplicate,true,'owner checkout must be idempotent');
+  // Inventory Batch 1: ingredient isolation, recipe BOM, lot receipt idempotency and FEFO consumption.
+  const ingredient = await request(ownerBase+'/inventory/ingredients','POST',{name:'CI Flour',base_unit:'g'},ownerLogin.data.access_token);
+  assert.equal(ingredient.status,201,JSON.stringify(ingredient.data));
+  const recipe = await request(ownerBase+'/inventory/recipes','POST',{
+    menu_item_id:ownerMenu.data.id,yield_quantity:1,
+    lines:[{ingredient_id:ingredient.data.id,quantity_per_yield:3}]
+  },ownerLogin.data.access_token);
+  assert.equal(recipe.status,201,JSON.stringify(recipe.data));
+  const oldLotKey=randomUUID(),newLotKey=randomUUID();
+  const oldLot = await request(ownerBase+'/inventory/receipts','POST',{
+    idempotency_key:oldLotKey,ingredient_id:ingredient.data.id,batch_code:'CI-FLOUR-OLD',
+    expiry_date:'2098-01-01',quantity:2,unit_cost_ks:100
+  },ownerLogin.data.access_token);
+  assert.equal(oldLot.status,201,JSON.stringify(oldLot.data));
+  const newLot = await request(ownerBase+'/inventory/receipts','POST',{
+    idempotency_key:newLotKey,ingredient_id:ingredient.data.id,batch_code:'CI-FLOUR-NEW',
+    expiry_date:'2099-01-01',quantity:20,unit_cost_ks:110
+  },ownerLogin.data.access_token);
+  assert.equal(newLot.status,201,JSON.stringify(newLot.data));
+  const duplicateLot = await request(ownerBase+'/inventory/receipts','POST',{
+    idempotency_key:oldLotKey,ingredient_id:ingredient.data.id,batch_code:'CI-FLOUR-OLD',
+    expiry_date:'2098-01-01',quantity:2,unit_cost_ks:100
+  },ownerLogin.data.access_token);
+  assert.equal(duplicateLot.status,200);
+  assert.equal(duplicateLot.data.duplicate,true,'inventory receipt must be idempotent');
+  const consumptionBody={idempotency_key:randomUUID(),menu_item_id:ownerMenu.data.id,quantity:1};
+  const consumed = await request(ownerBase+'/inventory/consume-recipe','POST',consumptionBody,ownerLogin.data.access_token);
+  assert.equal(consumed.status,201,JSON.stringify(consumed.data));
+  assert.equal(consumed.data.allocations.length,2,'FEFO must split consumption across lots when required');
+  assert.equal(consumed.data.allocations[0].batch_id,oldLot.data.batch.id,'earliest expiry must be consumed first');
+  assert.equal(consumed.data.allocations[0].quantity,2);
+  assert.equal(consumed.data.allocations[1].batch_id,newLot.data.batch.id);
+  assert.equal(consumed.data.allocations[1].quantity,1);
+  const duplicateConsumption=await request(ownerBase+'/inventory/consume-recipe','POST',consumptionBody,ownerLogin.data.access_token);
+  assert.equal(duplicateConsumption.status,200);
+  assert.equal(duplicateConsumption.data.duplicate,true,'recipe consumption must be idempotent');
+  const inventoryStock=await request(ownerBase+'/inventory/stock','GET',undefined,ownerLogin.data.access_token);
+  assert.equal(inventoryStock.status,200,JSON.stringify(inventoryStock.data));
+  const flourStock=inventoryStock.data.find(x=>x.ingredient_id===ingredient.data.id);
+  assert.equal(Number(flourStock.available_quantity),19);
+  const cashierInventory=await request(base+'/inventory/ingredients','GET',undefined,cashierToken);
+  assert.equal(cashierInventory.status,403,'cashier cannot administer inventory master data');
+  const stockBeforeFailedConsume=Number(flourStock.available_quantity);
+  const insufficient=await request(ownerBase+'/inventory/consume-recipe','POST',{
+    idempotency_key:randomUUID(),menu_item_id:ownerMenu.data.id,quantity:100
+  },ownerLogin.data.access_token);
+  assert.equal(insufficient.status,409,'insufficient stock must reject recipe consumption');
+  const stockAfterFailedConsume=await request(ownerBase+'/inventory/stock','GET',undefined,ownerLogin.data.access_token);
+  assert.equal(Number(stockAfterFailedConsume.data.find(x=>x.ingredient_id===ingredient.data.id).available_quantity),stockBeforeFailedConsume,
+    'failed FEFO consumption must not partially decrement any lot');
+  const inventoryMovements=await request(ownerBase+'/inventory/movements','GET',undefined,ownerLogin.data.access_token);
+  assert.equal(inventoryMovements.status,200);
+  assert.equal(inventoryMovements.data.filter(x=>x.ingredient_id===ingredient.data.id).length,3,
+    'inventory ledger must retain both receipts and the two-lot consumption');
+
 
   const updatedTenant = await request('/v1/owner/tenants/'+createdTenant.data.id,'PATCH',{
     status:'suspended',plan:'pro',subscription_status:'past_due'
