@@ -75,7 +75,7 @@ export function registerPaymentRoutes(app, deps) {
     res.status(result.duplicate?200:201).json(result);
   }));
 
-  app.post(base + '/payments/:paymentId/confirm',actor,tenantGuard,paymentRoles,asyncH(async(req,res)=>{
+  app.post(base + '/payments/:paymentId/confirm',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
     const paymentId=parse(uuid,req.params.paymentId);
     const b=parse(z.object({reference:z.string().trim().max(160).optional()}).strict(),req.body??{});
     const result=await tx(req.tenantId,async c=>{
