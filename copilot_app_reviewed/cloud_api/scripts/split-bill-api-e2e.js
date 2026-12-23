@@ -88,23 +88,51 @@ try {
   try {
     const privilegeCheck = await apiProbe.query(`
       SELECT
+        has_table_privilege(current_user,'public.users','SELECT') AS can_select_users,
+        has_table_privilege(current_user,'public.memberships','SELECT') AS can_select_memberships,
         has_table_privilege(current_user,'public.users','INSERT') AS can_insert_users,
         has_table_privilege(current_user,'public.memberships','UPDATE') AS can_update_memberships,
         has_table_privilege(current_user,'public.audit_events','UPDATE') AS can_update_audit,
         has_table_privilege(current_user,'public.audit_events','DELETE') AS can_delete_audit,
         has_function_privilege(current_user,'public.dinecloud_create_staff(text,text,text,text)','EXECUTE') AS can_execute_staff_provisioner,
         has_function_privilege(current_user,'public.app_context_claims()','EXECUTE') AS can_verify_context,
-        has_function_privilege(current_user,'public.app_configure_context_secret(text)','EXECUTE') AS can_configure_context_secret
+        has_function_privilege(current_user,'public.app_configure_context_secret(text)','EXECUTE') AS can_configure_context_secret,
+        has_function_privilege(current_user,'public.dinecloud_auth_lookup(text)','EXECUTE') AS can_auth_lookup,
+        has_function_privilege(current_user,'public.dinecloud_actor_profile(uuid)','EXECUTE') AS can_actor_profile,
+        has_function_privilege(current_user,'public.dinecloud_auth_memberships(uuid)','EXECUTE') AS can_auth_memberships,
+        has_function_privilege(current_user,'public.dinecloud_tenant_access(uuid,uuid)','EXECUTE') AS can_tenant_access,
+        has_function_privilege(current_user,'public.dinecloud_tenant_staff_list()','EXECUTE') AS can_staff_list,
+        has_function_privilege(current_user,'public.dinecloud_active_waiter(uuid)','EXECUTE') AS can_waiter_check,
+        has_function_privilege(current_user,'public.dinecloud_tenant_user_name(uuid)','EXECUTE') AS can_tenant_user_name
     `);
     assert.deepEqual(privilegeCheck.rows[0], {
+      can_select_users:false,
+      can_select_memberships:false,
       can_insert_users:false,
       can_update_memberships:false,
       can_update_audit:false,
       can_delete_audit:false,
       can_execute_staff_provisioner:true,
       can_verify_context:true,
-      can_configure_context_secret:false
-    },'runtime role must have only the restricted staff provisioning capability and append-only audit access');
+      can_configure_context_secret:false,
+      can_auth_lookup:true,
+      can_actor_profile:true,
+      can_auth_memberships:true,
+      can_tenant_access:true,
+      can_staff_list:true,
+      can_waiter_check:true,
+      can_tenant_user_name:true
+    },'runtime role must use narrow identity functions and have no direct global identity table access');
+    await assert.rejects(
+      apiProbe.query('SELECT id,email,password_hash FROM public.users'),
+      error => error.code === '42501',
+      'runtime role must not read users or password hashes directly'
+    );
+    await assert.rejects(
+      apiProbe.query('SELECT tenant_id,user_id,role FROM public.memberships'),
+      error => error.code === '42501',
+      'runtime role must not enumerate global memberships directly'
+    );
     await assert.rejects(
       apiProbe.query('SELECT secret FROM public.app_context_secret'),
       error => error.code === '42501',
