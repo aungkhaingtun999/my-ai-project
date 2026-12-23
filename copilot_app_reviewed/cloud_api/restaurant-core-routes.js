@@ -103,6 +103,25 @@ export function registerRestaurantCoreRoutes(app, deps) {
       return r;
     });res.json(row);
   }));
+  app.post(base+'/orders/:id/checkout',actor,tenantGuard,requireRoles('restaurant_admin','manager','cashier'),asyncH(async(req,res)=>{
+    const id=parse(uuid,req.params.id),b=parse(z.object({received_ks:money}).strict(),req.body);
+    const result=await tx(req.tenantId,async c=>{
+      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':checkout:'+id]);
+      const order=(await c.query('SELECT id,order_number,status,total_ks,dining_table_id FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,id])).rows[0];
+      if(!order)throw err(404,'Order not found');
+      if(order.status==='paid'){
+        const payment=(await c.query('SELECT amount_ks,received_ks FROM payments WHERE tenant_id=$1 AND order_id=$2',[req.tenantId,id])).rows[0];
+        if(payment)return {id:order.id,order_number:order.order_number,status:order.status,total_ks:order.total_ks,change_ks:Number(payment.received_ks)-Number(payment.amount_ks),duplicate:true};
+      }
+      if(!['open','held'].includes(order.status))throw err(409,'Order is not payable');
+      if(b.received_ks<Number(order.total_ks))throw err(422,'Cash received is less than the order total');
+      await c.query("INSERT INTO payments(tenant_id,order_id,method,amount_ks,received_ks) VALUES($1,$2,'cash',$3,$4)",[req.tenantId,id,order.total_ks,b.received_ks]);
+      await c.query("UPDATE orders SET status='paid',closed_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2",[req.tenantId,id]);
+      if(order.dining_table_id)await c.query("UPDATE dining_tables SET table_status='free' WHERE tenant_id=$1 AND id=$2",[req.tenantId,order.dining_table_id]);
+      await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'order.open_order_checkout',id,JSON.stringify({total_ks:Number(order.total_ks)})]);
+      return {id:order.id,order_number:order.order_number,status:'paid',total_ks:order.total_ks,change_ks:b.received_ks-Number(order.total_ks),duplicate:false};
+    });res.json(result);
+  }));
   app.post(base+'/orders/:id/transfer-table',actor,tenantGuard,requireRoles('restaurant_admin','manager','cashier','waiter'),asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id),b=parse(z.object({dining_table_id:uuid}).strict(),req.body);
     const row=await tx(req.tenantId,async c=>{
