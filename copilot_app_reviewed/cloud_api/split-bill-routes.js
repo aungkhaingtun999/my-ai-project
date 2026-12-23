@@ -51,8 +51,10 @@ export function registerSplitBillRoutes(app, deps) {
       if(existing)throw err(409,'Order already has split bills');
       const payments=(await c.query('SELECT id FROM payments WHERE tenant_id=$1 AND order_id=$2',[req.tenantId,orderId])).rowCount;
       if(payments)throw err(409,'An order cannot be split after payment has started');
-      const source=(await c.query(`SELECT id::text AS id,quantity,unit_price_ks FROM order_items
+      const sourceRows=(await c.query(`SELECT id::text AS id,quantity,unit_price_ks FROM order_items
         WHERE tenant_id=$1 AND order_id=$2 ORDER BY id FOR UPDATE`,[req.tenantId,orderId])).rows;
+      const source=sourceRows.map(item=>({...item,quantity:Number(item.quantity),unit_price_ks:Number(item.unit_price_ks)}));
+      if(source.some(item=>!Number.isSafeInteger(item.quantity)||!Number.isSafeInteger(item.unit_price_ks)))throw err(422,'Order item amount exceeds supported safe integer range');
       const plan=buildSplitBillPlan(source,body.bills,Number(order.discount_ks));
       const created=[];
       for(let i=0;i<plan.length;i++){
