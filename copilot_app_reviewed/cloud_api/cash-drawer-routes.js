@@ -41,8 +41,7 @@ export function registerCashDrawerRoutes(app, deps) {
   app.post(base+'/cash-drawer/shifts/open',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
     const b=parse(z.object({opening_cash_ks:money}).strict(),req.body);
     const result=await tx(req.tenantId, req.actor.id, async c=>{
-      const member=(await c.query('SELECT * FROM public.dinecloud_tenant_access($1,$2)',[req.tenantId,req.actor.id])).rows[0];
-      if(!member)throw err(403,'Active tenant membership required');
+      // tenantGuard has already verified the signed tenant membership before this transaction.
       const existing=(await c.query("SELECT id FROM cash_drawer_shifts WHERE tenant_id=$1 AND cashier_id=$2 AND status='open' FOR UPDATE",[req.tenantId,req.actor.id])).rows[0];
       if(existing)return { ...(await snapshot(c,req.tenantId,existing.id)),duplicate:true };
       const row=(await c.query(`INSERT INTO cash_drawer_shifts(tenant_id,cashier_id,opening_cash_ks,opened_by)
