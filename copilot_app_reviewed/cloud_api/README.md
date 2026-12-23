@@ -5,12 +5,13 @@ Node.js 20+ / Express / PostgreSQL API for the Copilot App package.
 ## Local setup
 
 1. Copy `.env.example` to `.env`.
-2. Set a Neon runtime-role `DATABASE_URL`, a separate restricted `PLATFORM_DATABASE_URL`, and a cryptographically random `JWT_SECRET` of at least 32 characters. Never reuse the owner or runtime credentials for the platform connection.
-3. Install dependencies with `npm install`.
-4. Run `npm run check`.
-5. Only after verifying the database target and environment, run the one-time owner bootstrap.
-6. Remove `BOOTSTRAP_EMAIL`, `BOOTSTRAP_PASSWORD` and other bootstrap-only variables immediately after bootstrap.
-7. Start with `npm start`; health check is `GET /health`.
+2. Set `DATABASE_URL` to the restricted `copilot_app_api` login, `PLATFORM_DATABASE_URL` to the separate restricted `copilot_app_platform_login`, and `JWT_SECRET` to a cryptographically random value of at least 32 characters.
+3. For the one-time platform-owner bootstrap only, set `BOOTSTRAP_DATABASE_URL` to the separate `copilot_app_owner` connection. The bootstrap script verifies the database name and role before making changes. Never use this URL as either application connection.
+4. Install dependencies with `npm install`.
+5. Run `npm run check` and `npm test`.
+6. Only after verifying the database target and environment, run `npm run bootstrap`.
+7. Immediately remove `BOOTSTRAP_DATABASE_URL`, `BOOTSTRAP_EMAIL`, and `BOOTSTRAP_PASSWORD` from the environment after bootstrap. Never store the owner connection in the hosted runtime.
+8. Start with `npm start`; health check is `GET /health`.
 
 ## Provisioned Neon target
 
@@ -20,9 +21,10 @@ Node.js 20+ / Express / PostgreSQL API for the Copilot App package.
 - PostgreSQL: 17
 - Database: `copilot_app`
 - Runtime role: `copilot_app_api`
-- Owner role: `copilot_app_owner`
+- Platform role group: `copilot_app_platform`
+- One-time migration/bootstrap owner: `copilot_app_owner`
 
-Use `copilot_app_api` only for ordinary API operations. Use a separate login role that is a member of `copilot_app_platform` for `PLATFORM_DATABASE_URL`; this role is limited to tenant provisioning and subscription changes and cannot change `users.platform_admin` or delete global records. Keep `copilot_app_owner` out of the hosted application. Do not commit connection strings. Keep both application URLs and JWT secret in encrypted host settings. Owner endpoints return 503 until `PLATFORM_DATABASE_URL` is configured.
+Use `copilot_app_api` only for ordinary API operations. Use a separate login role that is a member of `copilot_app_platform` for `PLATFORM_DATABASE_URL`; this role is limited to tenant provisioning and subscription changes and cannot change `users.platform_admin` or delete global records. Keep `copilot_app_owner` out of the hosted application. Do not commit connection strings. Keep application URLs and JWT secret in encrypted host settings. Owner endpoints return 503 until `PLATFORM_DATABASE_URL` is configured.
 
 ## Current endpoints
 
@@ -42,5 +44,5 @@ Tenant data requests validate membership/subscription and set `app.tenant_id` tr
 - No Sign-In ID-only login, staff identity preservation, refresh-token revocation, owner MFA, or invitation/recovery flow.
 - No LAN SQLite to Neon synchronization or conflict-resolution engine.
 - No refund, inventory/FEFO, Maker–Checker integration, or KPay/Wave Money payment workflow.
-- Apply `migrations/008_control_plane_privilege_hardening.sql` as migration owner, then provision a dedicated `copilot_app_platform_login` role and grant it membership in `copilot_app_platform`; set its URL only as `PLATFORM_DATABASE_URL`. Do not apply this migration to production until the dedicated credential is provisioned and verified.
+- Apply `migrations/008_control_plane_privilege_hardening.sql` as migration owner on the intended target only after backup and rollback preparation; then provision a dedicated `copilot_app_platform_login` role and grant it membership in `copilot_app_platform`. Do not apply this migration to production until the dedicated credential is provisioned and verified.
 - Complete tenant-isolation/API regression, TLS, monitoring, backup/restore and disaster-recovery tests before live data.
