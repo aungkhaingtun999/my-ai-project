@@ -89,6 +89,7 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/008_control_plane_privilege_hardening.sql
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/009_staff_provisioning_and_audit_hardening.sql
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/010_signed_tenant_context.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/011_global_identity_access_hardening.sql
           psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -c 'GRANT copilot_app_platform TO copilot_app_platform_login;'
       - name: Run real HTTP API flow against PostgreSQL
         run: node scripts/split-bill-api-e2e.js
