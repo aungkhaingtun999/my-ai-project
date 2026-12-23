@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check public/app.js && node --check public/restaurant.js && node --check public/pos.js",
+    "check": "node --check server.js && node --check public/app.js && node --check public/restaurant.js && node --check public/pos.js && node --check public/floor.js",
     "bootstrap": "node bootstrap-owner.js",
     "test": "node --test test/*.test.js"
   },
