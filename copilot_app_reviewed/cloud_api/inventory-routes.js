@@ -29,7 +29,7 @@ export function registerInventoryRoutes(app,deps){
    FROM inventory_purchase_orders p JOIN inventory_suppliers s ON s.tenant_id=p.tenant_id AND s.id=p.supplier_id
    LEFT JOIN inventory_purchase_order_lines l ON l.tenant_id=p.tenant_id AND l.purchase_order_id=p.id
    LEFT JOIN inventory_ingredients i ON i.tenant_id=l.tenant_id AND i.id=l.ingredient_id
-   WHERE p.tenant_id=$1 GROUP BY p.id,s.id ORDER BY p.created_at DESC LIMIT 200`,[req.tenantId])).rows);
+   WHERE p.tenant_id=$1 GROUP BY p.id,p.order_number,p.status,p.notes,p.created_at,s.id,s.name ORDER BY p.created_at DESC LIMIT 200`,[req.tenantId])).rows);
   res.json(rows);
  }));
  app.post(base+'/inventory/purchase-orders',actor,tenantGuard,managers,asyncH(async(req,res)=>{
@@ -129,7 +129,7 @@ export function registerInventoryRoutes(app,deps){
    const batch=(await c.query('INSERT INTO inventory_batches(tenant_id,ingredient_id,supplier_id,batch_code,expiry_date,received_quantity,remaining_quantity,unit_cost_ks,created_by) VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8) RETURNING id,ingredient_id,supplier_id,batch_code,expiry_date,received_quantity,remaining_quantity,unit_cost_ks',
     [req.tenantId,b.ingredient_id,b.supplier_id,b.batch_code,b.expiry_date,baseQuantity,b.unit_cost_ks,req.actor.id])).rows[0];
    await c.query("INSERT INTO inventory_movements(tenant_id,ingredient_id,batch_id,movement_type,quantity_delta,idempotency_key,actor_id) VALUES($1,$2,$3,'receipt',$4,$5,$6)",
-    [req.tenantId,b.ingredient_id,batch.id,b.quantity,b.idempotency_key,req.actor.id]);
+    [req.tenantId,b.ingredient_id,batch.id,baseQuantity,b.idempotency_key,req.actor.id]);
    const response={batch,input_quantity:b.quantity,input_unit:inputUnit,base_quantity:baseQuantity,base_unit:ingredient.base_unit,duplicate:false};
    await c.query("INSERT INTO inventory_operations(tenant_id,idempotency_key,operation_type,request_hash,response_json) VALUES($1,$2,'receipt',$3,$4)",
     [req.tenantId,b.idempotency_key,fingerprint,JSON.stringify(response)]);
@@ -233,7 +233,7 @@ export function registerInventoryRoutes(app,deps){
       AND b.remaining_quantity>0 AND (b.expiry_date IS NULL OR b.expiry_date>=CURRENT_DATE)
    ) costs ON true
    WHERE r.tenant_id=$1 AND r.is_active=true
-   GROUP BY r.id,m.id ORDER BY m.name`,[req.tenantId])).rows);
+   GROUP BY r.id,r.menu_item_id,r.yield_quantity,m.id,m.name ORDER BY m.name`,[req.tenantId])).rows);
   res.json(rows);
  }));
  app.get(base+'/inventory/movements',actor,tenantGuard,managers,asyncH(async(req,res)=>{
