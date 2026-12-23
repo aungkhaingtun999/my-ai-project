@@ -98,9 +98,10 @@ try {
         has_function_privilege(current_user,'public.app_context_claims()','EXECUTE') AS can_verify_context,
         has_function_privilege(current_user,'public.app_configure_context_secret(text)','EXECUTE') AS can_configure_context_secret,
         has_function_privilege(current_user,'public.dinecloud_auth_lookup(text)','EXECUTE') AS can_auth_lookup,
-        has_function_privilege(current_user,'public.dinecloud_actor_profile(uuid)','EXECUTE') AS can_actor_profile,
-        has_function_privilege(current_user,'public.dinecloud_auth_memberships(uuid)','EXECUTE') AS can_auth_memberships,
-        has_function_privilege(current_user,'public.dinecloud_tenant_access(uuid,uuid)','EXECUTE') AS can_tenant_access,
+        has_function_privilege(current_user,'public.dinecloud_identity_assertion_actor(text)','EXECUTE') AS can_identity_assertion_actor,
+        has_function_privilege(current_user,'public.dinecloud_actor_profile(text)','EXECUTE') AS can_actor_profile,
+        has_function_privilege(current_user,'public.dinecloud_auth_memberships(text)','EXECUTE') AS can_auth_memberships,
+        has_function_privilege(current_user,'public.dinecloud_tenant_access(uuid,uuid,text)','EXECUTE') AS can_tenant_access,
         has_function_privilege(current_user,'public.dinecloud_tenant_staff_list()','EXECUTE') AS can_staff_list,
         has_function_privilege(current_user,'public.dinecloud_active_waiter(uuid)','EXECUTE') AS can_waiter_check,
         has_function_privilege(current_user,'public.dinecloud_tenant_user_name(uuid)','EXECUTE') AS can_tenant_user_name
@@ -116,6 +117,7 @@ try {
       can_verify_context:true,
       can_configure_context_secret:false,
       can_auth_lookup:true,
+      can_identity_assertion_actor:true,
       can_actor_profile:true,
       can_auth_memberships:true,
       can_tenant_access:true,
@@ -132,6 +134,27 @@ try {
       apiProbe.query('SELECT tenant_id,user_id,role FROM public.memberships'),
       error => error.code === '42501',
       'runtime role must not enumerate global memberships directly'
+    );
+    const forgedIdentityAssertion = userId+'.'+(Math.floor(Date.now()/1000)+60)+'.'+'0'.repeat(64);
+    const forgedIdentity = await apiProbe.query('SELECT public.dinecloud_identity_assertion_actor($1) AS actor_id',[forgedIdentityAssertion]);
+    assert.equal(forgedIdentity.rows[0].actor_id,null,'forged identity assertion must not identify an actor');
+    const forgedProfile = await apiProbe.query('SELECT * FROM public.dinecloud_actor_profile($1)',[forgedIdentityAssertion]);
+    assert.equal(forgedProfile.rowCount,0,'forged identity assertion must not read a user profile');
+    const forgedMemberships = await apiProbe.query('SELECT * FROM public.dinecloud_auth_memberships($1)',[forgedIdentityAssertion]);
+    assert.equal(forgedMemberships.rowCount,0,'forged identity assertion must not enumerate memberships');
+    const validIdentityExpiry = Math.floor(Date.now()/1000)+60;
+    const validIdentityPayload = userId+'.'+validIdentityExpiry;
+    const validIdentityAssertion = validIdentityPayload+'.'+createHmac('sha256',tenantContextSecret).update(validIdentityPayload).digest('hex');
+    const validIdentity = await apiProbe.query('SELECT public.dinecloud_identity_assertion_actor($1) AS actor_id',[validIdentityAssertion]);
+    assert.equal(validIdentity.rows[0].actor_id,userId,'valid identity assertion must resolve only its signed actor');
+    const validIdentityProfile = await apiProbe.query('SELECT * FROM public.dinecloud_actor_profile($1)',[validIdentityAssertion]);
+    assert.equal(validIdentityProfile.rowCount,1,'valid identity assertion must resolve actor profile');
+    const validIdentityMemberships = await apiProbe.query('SELECT * FROM public.dinecloud_auth_memberships($1)',[validIdentityAssertion]);
+    assert.ok(validIdentityMemberships.rowCount >= 1,'valid identity assertion must resolve actor memberships');
+    await assert.rejects(
+      apiProbe.query('SELECT * FROM public.dinecloud_actor_profile($1)',[userId]),
+      error => error.code === '22P02' || error.code === '42501',
+      'raw user ID must not be accepted as an identity assertion'
     );
     await assert.rejects(
       apiProbe.query('SELECT secret FROM public.app_context_secret'),
