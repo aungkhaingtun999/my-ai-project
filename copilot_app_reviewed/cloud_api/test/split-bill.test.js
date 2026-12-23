@@ -18,12 +18,9 @@ test('item allocations preserve source quantities and reconcile discount exactly
   assert.equal(plan.reduce((s,x)=>s+x.total_ks,0),14000);
 });
 test('rejects under-allocation and over-allocation', () => {
-  const item=[{id:'x',quantity:2,unit_price_ks:100}];
-  assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:0}]}]),/Invalid bill item/);
-  assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:0}]}]),/Invalid bill item/);
-  assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:0}]}]),/Invalid bill item/);
-  assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:2}]},{label:'B',allocations:[{order_item_id:'x',quantity:1}]}]),/exceed/);
-  assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:0}]}]),/Invalid bill item/);
+  const items=[{id:'x',quantity:2,unit_price_ks:100},{id:'y',quantity:1,unit_price_ks:50}];
+  assert.throws(()=>buildSplitBillPlan(items,[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'y',quantity:1}]}]),/exactly once/);
+  assert.throws(()=>buildSplitBillPlan(items,[{label:'A',allocations:[{order_item_id:'x',quantity:2}]},{label:'B',allocations:[{order_item_id:'x',quantity:1},{order_item_id:'y',quantity:1}]}]),/exceed/);
 });
 test('rejects duplicate or missing source items and invalid bill count', () => {
   assert.throws(()=>buildSplitBillPlan([{id:'x',quantity:1,unit_price_ks:100},{id:'x',quantity:1,unit_price_ks:100}],[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:1}]}]),/duplicate/);
