@@ -111,10 +111,11 @@ export function registerSplitBillRoutes(app, deps) {
       const available=Number(bill.total_ks)-Number(sums.paid)-Number(sums.pending);
       if(body.amount_ks>available)throw err(422,'Payment exceeds bill remaining balance');
       const status=body.method==='cash'?'confirmed':'pending';
-      const payment=(await c.query(`INSERT INTO payments(tenant_id,order_id,bill_id,method,amount_ks,received_ks,status,idempotency_key,reference,confirmed_by,confirmed_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $7='confirmed' THEN now() ELSE NULL END)
-        RETURNING id,bill_id,order_id,method,amount_ks,received_ks,status,reference,created_at,confirmed_at`,
-        [req.tenantId,order.id,billId,body.method,body.amount_ks,body.received_ks,status,body.idempotency_key,body.reference,status==='confirmed'?req.actor.id:null])).rows[0];
+      const shiftId=status==='confirmed'&&body.method==='cash'?await requireOpenCashShiftId(c,req.tenantId,req.actor.id):null;
+      const payment=(await c.query(`INSERT INTO payments(tenant_id,order_id,bill_id,method,amount_ks,received_ks,status,idempotency_key,reference,confirmed_by,confirmed_at,shift_id)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $7='confirmed' THEN now() ELSE NULL END,$11)
+        RETURNING id,bill_id,order_id,method,amount_ks,received_ks,status,reference,shift_id,created_at,confirmed_at`,
+        [req.tenantId,order.id,billId,body.method,body.amount_ks,body.received_ks,status,body.idempotency_key,body.reference,status==='confirmed'?req.actor.id:null,shiftId])).rows[0];
       const totals=await c.query(`SELECT
         COALESCE(SUM(amount_ks) FILTER(WHERE status='confirmed'),0)::bigint AS paid,
         COALESCE(SUM(amount_ks) FILTER(WHERE status='pending'),0)::bigint AS pending
