@@ -11,7 +11,19 @@ CREATE TABLE inventory_suppliers (
 ALTER TABLE inventory_batches ADD COLUMN supplier_id uuid;
 ALTER TABLE inventory_batches ADD CONSTRAINT inventory_batches_supplier_fk
  FOREIGN KEY(tenant_id,supplier_id) REFERENCES inventory_suppliers(tenant_id,id);
-ALTER TABLE inventory_batches DROP CONSTRAINT inventory_batches_remaining_quantity_check;
+DO $
+DECLARE constraint_row record;
+BEGIN
+ FOR constraint_row IN
+  SELECT conname FROM pg_constraint
+  WHERE conrelid='public.inventory_batches'::regclass
+    AND contype='c'
+    AND pg_get_constraintdef(oid) ILIKE '%remaining_quantity%'
+    AND pg_get_constraintdef(oid) ILIKE '%received_quantity%'
+ LOOP
+  EXECUTE format('ALTER TABLE public.inventory_batches DROP CONSTRAINT %I',constraint_row.conname);
+ END LOOP;
+END $;
 ALTER TABLE inventory_batches ADD CONSTRAINT inventory_batches_remaining_nonnegative CHECK(remaining_quantity>=0);
 ALTER TABLE inventory_movements DROP CONSTRAINT inventory_movements_movement_type_check;
 ALTER TABLE inventory_movements ADD CONSTRAINT inventory_movements_movement_type_check
