@@ -37,7 +37,7 @@ Use `copilot_app_api` only for ordinary API operations. Use a separate login rol
 - `PATCH /v1/owner/tenants/:id`
 - Tenant categories, menu, tables, checkout, orders, and daily report endpoints under `/v1/tenants/:tenantId`.
 
-Tenant data requests validate membership/subscription and set `app.tenant_id` transaction-locally before querying tenant tables. Tenant-owned tables use RLS and FORCE RLS.
+Tenant data requests validate active membership, user state, tenant state, and subscription through a short-lived server-signed tenant-context token (`app.context_token`) set transaction-locally. Legacy caller-controlled `app.tenant_id` / `app.actor_id` settings are not trusted. Tenant-owned tables use RLS and FORCE RLS. Global identity lookups use short-lived HMAC-signed identity assertions; the runtime role has no direct `users` or `memberships` table access.
 
 ## Not production-ready
 
@@ -45,6 +45,6 @@ Tenant data requests validate membership/subscription and set `app.tenant_id` tr
 - No platform-owner account has been created.
 - No Sign-In ID-only login, staff identity preservation, refresh-token revocation, owner MFA, or invitation/recovery flow.
 - No LAN SQLite to Neon synchronization or conflict-resolution engine.
-- No refund, inventory/FEFO, Maker–Checker integration, or KPay/Wave Money payment workflow.
+- Refund ledger and confirmation endpoints are implemented with idempotency and over-refund protection; KPay/Wave are manual-confirmation ledger methods only, with no provider API integration. Inventory/FEFO and Maker–Checker are not integrated into this Cloud API.
 - Apply `migrations/008_control_plane_privilege_hardening.sql` as migration owner on the intended target only after backup and rollback preparation; then provision a dedicated `copilot_app_platform_login` role and grant it membership in `copilot_app_platform`. Do not apply this migration to production until the dedicated credential is provisioned and verified.
-- Complete tenant-isolation/API regression, TLS, monitoring, backup/restore and disaster-recovery tests before live data.
+- The reviewed branch has automated syntax/unit/regression checks and PostgreSQL 17 real-HTTP API E2E coverage for tenant isolation, staff-role authorization, KDS ticket lifecycle, split bills, manual payment confirmation, refunds, cash drawer reconciliation, variance approval and Z-report. These CI checks do not replace independent security review, TLS/host configuration verification, monitoring, backup/restore and disaster-recovery drills before live data.
