@@ -168,6 +168,16 @@ export function registerPaymentRoutes(app, deps) {
       const reserved=(await c.query("SELECT COALESCE(SUM(amount_ks),0)::bigint AS amount FROM payment_refunds WHERE tenant_id=$1 AND payment_id=$2 AND status IN ('pending','confirmed')",[req.tenantId,payment.id])).rows[0];
       if(Number(reserved.amount)>Number(payment.amount_ks))throw err(409,'Refund reservations exceed original payment');
       const shiftId=payment.method==='cash'?await requireOpenCashShiftId(c,req.tenantId,req.actor.id):null;
+      if(shiftId){
+        const drawer=(await c.query(`SELECT (s.opening_cash_ks
+          +COALESCE((SELECT SUM(amount_ks) FROM payments WHERE tenant_id=$1 AND shift_id=$2 AND method='cash' AND status='confirmed'),0)
+          -COALESCE((SELECT SUM(r.amount_ks) FROM payment_refunds r JOIN payments p ON p.tenant_id=r.tenant_id AND p.id=r.payment_id
+            WHERE r.tenant_id=$1 AND r.shift_id=$2 AND r.status='confirmed' AND p.method='cash'),0)
+          +COALESCE((SELECT SUM(amount_ks) FROM cash_drawer_movements WHERE tenant_id=$1 AND shift_id=$2 AND movement_type='cash_in'),0)
+          -COALESCE((SELECT SUM(amount_ks) FROM cash_drawer_movements WHERE tenant_id=$1 AND shift_id=$2 AND movement_type='cash_out'),0))::bigint AS available_cash_ks
+          FROM cash_drawer_shifts s WHERE s.tenant_id=$1 AND s.id=$2`,[req.tenantId,shiftId])).rows[0];
+        if(Number(refund.amount_ks)>Number(drawer.available_cash_ks))throw err(422,'Cash refund exceeds available drawer cash');
+      }
       const updated=(await c.query(`UPDATE payment_refunds SET status='confirmed',confirmed_by=$3,confirmed_at=now(),updated_at=now(),shift_id=$4
         WHERE tenant_id=$1 AND id=$2 RETURNING id,payment_id,order_id,bill_id,amount_ks,status,reason,reference,confirmed_at,shift_id`,
         [req.tenantId,refundId,req.actor.id,shiftId])).rows[0];
