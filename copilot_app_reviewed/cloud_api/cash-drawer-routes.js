@@ -41,8 +41,8 @@ export function registerCashDrawerRoutes(app, deps) {
   app.post(base+'/cash-drawer/shifts/open',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
     const b=parse(z.object({opening_cash_ks:money}).strict(),req.body);
     const result=await tx(req.tenantId, req.actor.id, async c=>{
-      const member=(await c.query('SELECT active FROM memberships WHERE tenant_id=$1 AND user_id=$2',[req.tenantId,req.actor.id])).rows[0];
-      if(!member?.active)throw err(403,'Active tenant membership required');
+      const member=(await c.query('SELECT * FROM public.dinecloud_tenant_access($1,$2)',[req.tenantId,req.actor.id])).rows[0];
+      if(!member)throw err(403,'Active tenant membership required');
       const existing=(await c.query("SELECT id FROM cash_drawer_shifts WHERE tenant_id=$1 AND cashier_id=$2 AND status='open' FOR UPDATE",[req.tenantId,req.actor.id])).rows[0];
       if(existing)return { ...(await snapshot(c,req.tenantId,existing.id)),duplicate:true };
       const row=(await c.query(`INSERT INTO cash_drawer_shifts(tenant_id,cashier_id,opening_cash_ks,opened_by)
@@ -99,12 +99,10 @@ export function registerCashDrawerRoutes(app, deps) {
     }).strict(),req.query);
     if(q.from&&q.to&&q.from>q.to)throw err(422,'From date must not be after To date');
     if(q.cashier_id&&!['restaurant_admin','manager'].includes(req.role))throw err(403,'Manager/admin access required for cashier filtering');
-    const rows=await tx(req.tenantId, req.actor.id, async c=>(await c.query(`SELECT s.id,s.cashier_id,u.full_name AS cashier_name,s.opening_cash_ks,
+    const rows=await tx(req.tenantId, req.actor.id, async c=>(await c.query(`SELECT s.id,s.cashier_id,public.dinecloud_tenant_user_name(s.cashier_id) AS cashier_name,s.opening_cash_ks,
       s.expected_cash_ks,s.counted_cash_ks,s.variance_ks,s.opened_at,s.closed_at,s.close_note,
-      s.approval_status,s.approved_at,au.full_name AS approver_name
+      s.approval_status,s.approved_at,public.dinecloud_tenant_user_name(s.approved_by) AS approver_name
       FROM cash_drawer_shifts s
-      JOIN users u ON u.id=s.cashier_id
-      LEFT JOIN users au ON au.id=s.approved_by
       WHERE s.tenant_id=$1 AND s.status='closed'
         AND ($2::date IS NULL OR s.closed_at >= $2::date)
         AND ($3::date IS NULL OR s.closed_at < ($3::date + interval '1 day'))
@@ -122,16 +120,14 @@ export function registerCashDrawerRoutes(app, deps) {
       const s=await snapshot(c,req.tenantId,id);
       if(s.status!=='closed')throw err(409,'Z-Report is available only after shift closure');
       if(s.cashier_id!==req.actor.id&&!['restaurant_admin','manager'].includes(req.role))throw err(403,'Shift report access denied');
-      const people=(await c.query(`SELECT cashier.full_name AS cashier_name,opener.full_name AS opened_by_name,
-        closer.full_name AS closed_by_name,approver.full_name AS approver_name
-        FROM cash_drawer_shifts s
-        JOIN users cashier ON cashier.id=s.cashier_id
-        JOIN users opener ON opener.id=s.opened_by
-        JOIN users closer ON closer.id=s.closed_by
-        LEFT JOIN users approver ON approver.id=s.approved_by
-        WHERE s.tenant_id=$1 AND s.id=$2`,[req.tenantId,id])).rows[0];
-      const movements=(await c.query(`SELECT m.id,m.movement_type,m.amount_ks,m.reason,m.created_at,u.full_name AS created_by_name
-        FROM cash_drawer_movements m JOIN users u ON u.id=m.created_by
+      const people=(await c.query(`SELECT public.dinecloud_tenant_user_name(s.cashier_id) AS cashier_name,
+        public.dinecloud_tenant_user_name(s.opened_by) AS opened_by_name,
+        public.dinecloud_tenant_user_name(s.closed_by) AS closed_by_name,
+        public.dinecloud_tenant_user_name(s.approved_by) AS approver_name
+        FROM cash_drawer_shifts s WHERE s.tenant_id=$1 AND s.id=$2`,[req.tenantId,id])).rows[0];
+      const movements=(await c.query(`SELECT m.id,m.movement_type,m.amount_ks,m.reason,m.created_at,
+        public.dinecloud_tenant_user_name(m.created_by) AS created_by_name
+        FROM cash_drawer_movements m
         WHERE m.tenant_id=$1 AND m.shift_id=$2 ORDER BY m.created_at,m.id`,[req.tenantId,id])).rows;
       return {...s,...people,movements,report_type:'Z-REPORT'};
     });
@@ -139,9 +135,9 @@ export function registerCashDrawerRoutes(app, deps) {
   }));
 
   app.get(base+'/cash-drawer/approvals/pending',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
-    const rows=await tx(req.tenantId, req.actor.id, async c=>(await c.query(`SELECT s.id,s.cashier_id,u.full_name AS cashier_name,s.opening_cash_ks,s.expected_cash_ks,
+    const rows=await tx(req.tenantId, req.actor.id, async c=>(await c.query(`SELECT s.id,s.cashier_id,public.dinecloud_tenant_user_name(s.cashier_id) AS cashier_name,s.opening_cash_ks,s.expected_cash_ks,
       s.counted_cash_ks,s.variance_ks,s.closed_at,s.close_note
-      FROM cash_drawer_shifts s JOIN users u ON u.id=s.cashier_id
+      FROM cash_drawer_shifts s
       WHERE s.tenant_id=$1 AND s.status='closed' AND s.approval_status='pending'
       ORDER BY s.closed_at ASC LIMIT 100`,[req.tenantId])).rows);
     res.json(rows);
