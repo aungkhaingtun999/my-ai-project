@@ -92,6 +92,19 @@ try {
   });
   assert.equal(overpay.status, 422, 'bill overpayment must be rejected');
 
+  const noShiftCash = await request(base + '/bills/' + bill2.id + '/payments', 'POST', {
+    idempotency_key: randomUUID(), method: 'cash', amount_ks: 2000, received_ks: 2100
+  });
+  assert.equal(noShiftCash.status, 409, 'cash tender must require an open cashier shift');
+
+  const openedShift = await request(base + '/cash-drawer/shifts/open', 'POST', { opening_cash_ks: 5000 });
+  assert.equal(openedShift.status, 201, JSON.stringify(openedShift.data));
+  const shiftId = openedShift.data.id;
+  assert.equal(openedShift.data.status, 'open');
+  const duplicateOpen = await request(base + '/cash-drawer/shifts/open', 'POST', { opening_cash_ks: 9999 });
+  assert.equal(duplicateOpen.status, 200);
+  assert.equal(duplicateOpen.data.duplicate, true, 'cashier cannot create a second concurrent open shift');
+
   const cashKey = randomUUID();
   const cash = await request(base + '/bills/' + bill2.id + '/payments', 'POST', {
     idempotency_key: cashKey, method: 'cash', amount_ks: 2000, received_ks: 2100
@@ -147,6 +160,35 @@ try {
   const afterFullOrderRefund = await request(base + '/orders/' + orderId + '/bills');
   assert.equal(afterFullOrderRefund.data.order.status, 'refunded', 'order must be refunded only when all confirmed payments have been fully refunded');
 
+  const cashInKey=randomUUID();
+  const cashIn=await request(base+'/cash-drawer/movements','POST',{idempotency_key:cashInKey,movement_type:'cash_in',amount_ks:300,reason:'CI float top-up'});
+  assert.equal(cashIn.status,201,JSON.stringify(cashIn.data));
+  const duplicateCashIn=await request(base+'/cash-drawer/movements','POST',{idempotency_key:cashInKey,movement_type:'cash_in',amount_ks:300,reason:'CI float top-up'});
+  assert.equal(duplicateCashIn.status,200);
+  assert.equal(duplicateCashIn.data.duplicate,true,'cash movement must be idempotent');
+  const cashOut=await request(base+'/cash-drawer/movements','POST',{idempotency_key:randomUUID(),movement_type:'cash_out',amount_ks:100,reason:'CI petty cash'});
+  assert.equal(cashOut.status,201,JSON.stringify(cashOut.data));
+  const excessiveCashOut=await request(base+'/cash-drawer/movements','POST',{idempotency_key:randomUUID(),movement_type:'cash_out',amount_ks:999999,reason:'CI overdraw attempt'});
+  assert.equal(excessiveCashOut.status,422,'cash out cannot exceed drawer balance');
+
+  const shiftSnapshot=await request(base+'/cash-drawer/shifts/'+shiftId);
+  assert.equal(shiftSnapshot.status,200,JSON.stringify(shiftSnapshot.data));
+  assert.equal(Number(shiftSnapshot.data.cash_sales_ks),2000);
+  assert.equal(Number(shiftSnapshot.data.cash_refunds_ks),2000);
+  assert.equal(Number(shiftSnapshot.data.cash_in_ks),300);
+  assert.equal(Number(shiftSnapshot.data.cash_out_ks),100);
+  assert.equal(shiftSnapshot.data.calculated_expected_cash_ks,5200);
+
+  const closedShift=await request(base+'/cash-drawer/shifts/'+shiftId+'/close','POST',{counted_cash_ks:5200,close_note:'CI balanced drawer'});
+  assert.equal(closedShift.status,200,JSON.stringify(closedShift.data));
+  assert.equal(closedShift.data.status,'closed');
+  assert.equal(closedShift.data.variance_ks,0);
+  const duplicateClose=await request(base+'/cash-drawer/shifts/'+shiftId+'/close','POST',{counted_cash_ks:5000,close_note:'duplicate close'});
+  assert.equal(duplicateClose.status,200);
+  assert.equal(duplicateClose.data.duplicate,true,'shift close must be idempotent');
+  const afterCloseMovement=await request(base+'/cash-drawer/movements','POST',{idempotency_key:randomUUID(),movement_type:'cash_in',amount_ks:10,reason:'must fail after close'});
+  assert.equal(afterCloseMovement.status,409,'closed shift must reject further movements');
+
   const audit = await admin.query(`SELECT
     (SELECT count(*) FROM order_bills WHERE tenant_id=$1 AND order_id=$2) AS bills,
     (SELECT count(*) FROM payments WHERE tenant_id=$1 AND order_id=$2 AND bill_id IS NOT NULL) AS linked_payments,
@@ -178,7 +220,7 @@ try {
   assert.deepEqual(zeroSplit.data.bills.map(b => b.status), ['paid','paid']);
   const zeroState = await request(base + '/orders/' + zeroOrderId + '/bills');
   assert.equal(zeroState.data.order.status, 'paid');
-  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, overpayment, cash settlement, bill-linked partial/full refunds, cross-bill refund totals, refund limits/idempotency, audit linkage, zero-value settlement');
+  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, cash settlement, cash shift open/close, cash movements, refund-linked drawer reconciliation, refund limits/idempotency, audit linkage, zero-value settlement');
 } finally {
   child.kill('SIGTERM');
   // The disposable PostgreSQL service is destroyed by the CI runner after this job.
