@@ -7,7 +7,20 @@ export function registerInventoryRoutes(app,deps){
  const qty=z.number().finite().positive().max(1000000000);
  const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
  const round3=value=>Math.round((value+Number.EPSILON)*1000)/1000;
+ const suppliers=requireRoles('restaurant_admin','manager');
 
+ app.get(base+'/inventory/suppliers',actor,tenantGuard,suppliers,asyncH(async(req,res)=>{
+  const rows=await tx(req.tenantId,req.actor.id,async c=>(await c.query(
+   'SELECT id,name,phone,notes,is_active,created_at FROM inventory_suppliers WHERE tenant_id=$1 ORDER BY name',[req.tenantId])).rows);
+  res.json(rows);
+ }));
+ app.post(base+'/inventory/suppliers',actor,tenantGuard,suppliers,asyncH(async(req,res)=>{
+  const b=parse(z.object({name:z.string().trim().min(1).max(160),phone:z.string().trim().max(40).nullable().default(null),notes:z.string().trim().max(1000).nullable().default(null)}).strict(),req.body);
+  const row=await tx(req.tenantId,req.actor.id,async c=>(await c.query(
+   'INSERT INTO inventory_suppliers(tenant_id,name,phone,notes) VALUES($1,$2,$3,$4) RETURNING id,name,phone,notes,is_active,created_at',
+   [req.tenantId,b.name,b.phone,b.notes])).rows[0]);
+  res.status(201).json(row);
+ }));
  app.get(base+'/inventory/ingredients',actor,tenantGuard,managers,asyncH(async(req,res)=>{
   const rows=await tx(req.tenantId,req.actor.id,async c=>(await c.query(
    'SELECT id,name,base_unit,is_active,created_at FROM inventory_ingredients WHERE tenant_id=$1 ORDER BY name',[req.tenantId])).rows);
@@ -40,7 +53,7 @@ export function registerInventoryRoutes(app,deps){
  }));
  app.post(base+'/inventory/receipts',actor,tenantGuard,managers,asyncH(async(req,res)=>{
   const b=parse(z.object({
-   idempotency_key:uuid,ingredient_id:uuid,batch_code:z.string().trim().min(1).max(100),
+   idempotency_key:uuid,ingredient_id:uuid,supplier_id:uuid.nullable().optional().default(null),batch_code:z.string().trim().min(1).max(100),
    expiry_date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
    quantity:qty,unit_cost_ks:z.number().int().min(0).max(1000000000).default(0)
   }).strict(),req.body);
@@ -54,8 +67,9 @@ export function registerInventoryRoutes(app,deps){
    }
    const ingredient=await c.query('SELECT id FROM inventory_ingredients WHERE tenant_id=$1 AND id=$2 AND is_active=true FOR SHARE',[req.tenantId,b.ingredient_id]);
    if(!ingredient.rowCount)throw err(404,'Active ingredient not found');
-   const batch=(await c.query('INSERT INTO inventory_batches(tenant_id,ingredient_id,batch_code,expiry_date,received_quantity,remaining_quantity,unit_cost_ks,created_by) VALUES($1,$2,$3,$4,$5,$5,$6,$7) RETURNING id,ingredient_id,batch_code,expiry_date,received_quantity,remaining_quantity,unit_cost_ks',
-    [req.tenantId,b.ingredient_id,b.batch_code,b.expiry_date,b.quantity,b.unit_cost_ks,req.actor.id])).rows[0];
+   if(b.supplier_id){const supplier=await c.query('SELECT id FROM inventory_suppliers WHERE tenant_id=$1 AND id=$2 AND is_active=true FOR SHARE',[req.tenantId,b.supplier_id]);if(!supplier.rowCount)throw err(404,'Active supplier not found');}
+   const batch=(await c.query('INSERT INTO inventory_batches(tenant_id,ingredient_id,supplier_id,batch_code,expiry_date,received_quantity,remaining_quantity,unit_cost_ks,created_by) VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8) RETURNING id,ingredient_id,supplier_id,batch_code,expiry_date,received_quantity,remaining_quantity,unit_cost_ks',
+    [req.tenantId,b.ingredient_id,b.supplier_id,b.batch_code,b.expiry_date,b.quantity,b.unit_cost_ks,req.actor.id])).rows[0];
    await c.query("INSERT INTO inventory_movements(tenant_id,ingredient_id,batch_id,movement_type,quantity_delta,idempotency_key,actor_id) VALUES($1,$2,$3,'receipt',$4,$5,$6)",
     [req.tenantId,b.ingredient_id,batch.id,b.quantity,b.idempotency_key,req.actor.id]);
    const response={batch,duplicate:false};
@@ -108,6 +122,30 @@ export function registerInventoryRoutes(app,deps){
     [req.tenantId,b.idempotency_key,fingerprint,JSON.stringify(response)]);
    await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',
     [req.tenantId,req.actor.id,'inventory.recipe_consumed',recipe.id,JSON.stringify({menu_item_id:b.menu_item_id,quantity:b.quantity,allocation_count:allocations.length})]);
+   return response;
+  });
+  res.status(result.duplicate?200:201).json(result);
+ }));
+ app.post(base+'/inventory/adjustments',actor,tenantGuard,managers,asyncH(async(req,res)=>{
+  const b=parse(z.object({idempotency_key:uuid,batch_id:uuid,direction:z.enum(['increase','decrease','wastage']),quantity:qty,reason:z.string().trim().min(3).max(500)}).strict(),req.body);
+  const fingerprint=hash({operation:'stock.adjust',...b});
+  const result=await tx(req.tenantId,req.actor.id,async c=>{
+   await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':inventory:'+b.idempotency_key]);
+   const old=await c.query('SELECT request_hash,response_json FROM inventory_operations WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key]);
+   if(old.rowCount){if(old.rows[0].request_hash!==fingerprint)throw err(409,'Idempotency key reused with different stock adjustment');return {...old.rows[0].response_json,duplicate:true};}
+   const batch=(await c.query('SELECT id,ingredient_id,batch_code,remaining_quantity FROM inventory_batches WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,b.batch_id])).rows[0];
+   if(!batch)throw err(404,'Inventory batch not found');
+   const delta=b.direction==='increase'?b.quantity:-b.quantity;
+   if(delta<0 && Number(batch.remaining_quantity)<b.quantity)throw err(409,'Adjustment exceeds remaining batch quantity');
+   const changed=await c.query('UPDATE inventory_batches SET remaining_quantity=remaining_quantity+$3 WHERE tenant_id=$1 AND id=$2 AND remaining_quantity+$3>=0 RETURNING remaining_quantity',[req.tenantId,b.batch_id,delta]);
+   if(changed.rowCount!==1)throw err(409,'Stock balance changed; adjustment rejected');
+   const movementType=b.direction==='increase'?'adjustment_in':b.direction==='wastage'?'wastage':'adjustment_out';
+   const movement=(await c.query('INSERT INTO inventory_movements(tenant_id,ingredient_id,batch_id,movement_type,quantity_delta,reference_id,idempotency_key,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,ingredient_id,batch_id,movement_type,quantity_delta,created_at',
+    [req.tenantId,batch.ingredient_id,b.batch_id,movementType,delta,null,b.idempotency_key,req.actor.id])).rows[0];
+   const response={movement,remaining_quantity:changed.rows[0].remaining_quantity,duplicate:false};
+   await c.query("INSERT INTO inventory_operations(tenant_id,idempotency_key,operation_type,request_hash,response_json) VALUES($1,$2,'stock.adjust',$3,$4)",[req.tenantId,b.idempotency_key,fingerprint,JSON.stringify(response)]);
+   await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',
+    [req.tenantId,req.actor.id,'inventory.stock_adjusted',batch.id,JSON.stringify({direction:b.direction,quantity:b.quantity,reason:b.reason,movement_id:movement.id})]);
    return response;
   });
   res.status(result.duplicate?200:201).json(result);
