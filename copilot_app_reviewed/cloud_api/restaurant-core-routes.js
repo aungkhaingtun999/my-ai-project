@@ -75,7 +75,7 @@ export function registerRestaurantCoreRoutes(app, deps) {
       const old=await c.query('SELECT id,order_number,status,total_ks FROM orders WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key]);
       if(old.rowCount)return {...old.rows[0],duplicate:true};
       if(b.dining_table_id){const t=await c.query('SELECT id FROM dining_tables WHERE tenant_id=$1 AND id=$2 AND is_active=true FOR UPDATE',[req.tenantId,b.dining_table_id]);if(!t.rowCount)throw err(422,'Invalid or inactive table');}
-      if(b.waiter_id){const w=await c.query("SELECT 1 FROM memberships WHERE tenant_id=$1 AND user_id=$2 AND active=true AND role='waiter'",[req.tenantId,b.waiter_id]);if(!w.rowCount)throw err(422,'Waiter is not an active tenant member');}
+      if(b.waiter_id){const w=await c.query('SELECT public.dinecloud_active_waiter($1) AS ok',[b.waiter_id]);if(!w.rows[0]?.ok)throw err(422,'Waiter is not an active tenant member');}
       const row=(await c.query(`INSERT INTO orders(tenant_id,idempotency_key,created_by,dining_table_id,order_type,status,subtotal_ks,discount_ks,total_ks,waiter_id,notes)
         VALUES($1,$2,$3,$4,$5,'open',0,0,0,$6,$7) RETURNING id,order_number,status`,
         [req.tenantId,b.idempotency_key,req.actor.id,b.dining_table_id,b.order_type,b.waiter_id,b.notes])).rows[0];
@@ -98,7 +98,7 @@ export function registerRestaurantCoreRoutes(app, deps) {
         totals=await replaceLines(c,req.tenantId,id,b.items,b.discount_ks??Number(o.discount_ks));
       }
       else if(b.discount_ks!==undefined){if(b.discount_ks>Number(o.subtotal_ks))throw err(422,'Discount exceeds subtotal');totals.discount_ks=b.discount_ks;totals.total_ks=Number(o.subtotal_ks)-b.discount_ks;await c.query('UPDATE orders SET discount_ks=$3,total_ks=$4,updated_at=now() WHERE tenant_id=$1 AND id=$2',[req.tenantId,id,b.discount_ks,totals.total_ks]);}
-      if(Object.hasOwn(b,'waiter_id')&&b.waiter_id){const w=await c.query("SELECT 1 FROM memberships WHERE tenant_id=$1 AND user_id=$2 AND active=true AND role='waiter'",[req.tenantId,b.waiter_id]);if(!w.rowCount)throw err(422,'Waiter is not an active tenant member');}
+      if(Object.hasOwn(b,'waiter_id')&&b.waiter_id){const w=await c.query('SELECT public.dinecloud_active_waiter($1) AS ok',[b.waiter_id]);if(!w.rows[0]?.ok)throw err(422,'Waiter is not an active tenant member');}
       const row=(await c.query('UPDATE orders SET notes=COALESCE($3,notes),waiter_id=CASE WHEN $4::boolean THEN $5::uuid ELSE waiter_id END,updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING id,status,waiter_id,notes',[req.tenantId,id,b.notes??null,Object.hasOwn(b,'waiter_id'),b.waiter_id??null])).rows[0];
       await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'order.updated',id,JSON.stringify({changed_fields:Object.keys(b)})]);
       return {...row,...totals};
