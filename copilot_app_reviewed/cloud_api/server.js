@@ -51,6 +51,18 @@ const tx = async (tenantId, fn) => {
     throw error;
   } finally { client.release(); }
 };
+const platformTx = async fn => {
+  const client = await requirePlatformPool().connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally { client.release(); }
+};
 async function actor(req, res, next) {
   try {
     const raw = req.headers.authorization || '';
@@ -113,7 +125,7 @@ app.post('/v1/owner/tenants', actor, owner, asyncH(async (req, res) => {
   if (new Date(body.period_end) <= new Date()) throw err(422, 'period_end must be in the future');
   const hash = await argon2.hash(body.admin_password, { type: argon2.argon2id });
   const controlPlane = requirePlatformPool();
-  const result = await tx(null, async client => {
+  const result = await platformTx(async client => {
     const tenant = (await client.query(
       'INSERT INTO tenants(name,slug) VALUES($1,$2) RETURNING id,name,slug,status',
       [body.name, body.slug]
@@ -145,7 +157,7 @@ app.patch('/v1/owner/tenants/:id', actor, owner, asyncH(async (req, res) => {
     subscription_status: z.enum(['trialing', 'active', 'past_due', 'canceled']).optional(), period_end: z.string().datetime({ offset: true }).optional()
   }).strict().refine(value => Object.keys(value).length > 0), req.body);
   const controlPlane = requirePlatformPool();
-  const result = await tx(null, async client => {
+  const result = await platformTx(async client => {
     if (body.status) await client.query(
       'UPDATE tenants SET status=$2,updated_at=now() WHERE id=$1',
       [id, body.status]
