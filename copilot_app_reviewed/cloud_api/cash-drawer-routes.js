@@ -127,7 +127,7 @@ export function registerCashDrawerRoutes(app, deps) {
       if(s.status==='closed')return {...s,duplicate:true};
       const expected=s.calculated_expected_cash_ks,variance=b.counted_cash_ks-expected;
       const closed=(await c.query(`UPDATE cash_drawer_shifts SET status='closed',closed_at=now(),closed_by=$3,
-        expected_cash_ks=$4,counted_cash_ks=$5,variance_ks=$6,close_note=$7,approval_status=CASE WHEN $6=0 THEN 'not_required' ELSE 'pending' END
+        expected_cash_ks=$4,counted_cash_ks=$5,variance_ks=$6,close_note=$7,approval_status=CASE WHEN $6::bigint=0 THEN 'not_required' ELSE 'pending' END
         WHERE tenant_id=$1 AND id=$2 AND status='open'
         RETURNING id,status,expected_cash_ks,counted_cash_ks,variance_ks,closed_at,close_note,approval_status`,
         [req.tenantId,id,req.actor.id,expected,b.counted_cash_ks,variance,b.close_note])).rows[0];
