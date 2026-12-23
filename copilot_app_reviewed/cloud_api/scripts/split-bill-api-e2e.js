@@ -113,17 +113,41 @@ try {
   const refundConfirm = await request('/v1/tenants/' + tenantId + '/refunds/' + refund.data.refund.id + '/confirm', 'POST', {});
   assert.equal(refundConfirm.status, 200, JSON.stringify(refundConfirm.data));
   assert.equal(refundConfirm.data.refund.status, 'confirmed');
+  const afterPartialRefund = await request(base + '/orders/' + orderId + '/bills');
+  assert.equal(afterPartialRefund.data.order.status, 'paid', 'partial refund must not mark the whole order refunded');
+  assert.deepEqual(afterPartialRefund.data.bills.map(b => b.status), ['paid','paid'], 'bill settlement status remains paid; refunds are tracked separately');
+
+  const excessiveRefund = await request(base + '/payments/' + digital.data.payment.id + '/refunds', 'POST', {
+    idempotency_key: randomUUID(), amount_ks: 601, reason: 'CI excessive refund'
+  });
+  assert.equal(excessiveRefund.status, 422, 'refunds must not exceed the remaining refundable payment amount');
+
+  const finalRefundKey = randomUUID();
+  const finalRefund = await request(base + '/payments/' + digital.data.payment.id + '/refunds', 'POST', {
+    idempotency_key: finalRefundKey, amount_ks: 600, reason: 'CI final refund'
+  });
+  assert.equal(finalRefund.status, 201, JSON.stringify(finalRefund.data));
+  const finalRefundConfirm = await request('/v1/tenants/' + tenantId + '/refunds/' + finalRefund.data.refund.id + '/confirm', 'POST', {});
+  assert.equal(finalRefundConfirm.status, 200, JSON.stringify(finalRefundConfirm.data));
+  assert.equal(finalRefundConfirm.data.refund.status, 'confirmed');
+  const duplicateRefundConfirm = await request('/v1/tenants/' + tenantId + '/refunds/' + finalRefund.data.refund.id + '/confirm', 'POST', {});
+  assert.equal(duplicateRefundConfirm.status, 200);
+  assert.equal(duplicateRefundConfirm.data.duplicate, true, 'refund confirmation must be idempotent');
+  const afterFullRefund = await request(base + '/orders/' + orderId + '/bills');
+  assert.equal(afterFullRefund.data.order.status, 'refunded', 'fully refunded order must be marked refunded');
 
   const audit = await admin.query(`SELECT
     (SELECT count(*) FROM order_bills WHERE tenant_id=$1 AND order_id=$2) AS bills,
     (SELECT count(*) FROM payments WHERE tenant_id=$1 AND order_id=$2 AND bill_id IS NOT NULL) AS linked_payments,
     (SELECT count(*) FROM payment_refunds WHERE tenant_id=$1 AND order_id=$2 AND bill_id=$3) AS linked_refunds,
-    (SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND entity_id=$2 AND action='order.split_bills_created') AS split_audits`,
+    (SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND entity_id=$2 AND action='order.split_bills_created') AS split_audits,
+    (SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND entity_id=$2 AND action='refund.confirmed') AS refund_confirm_audits`,
     [tenantId,orderId,bill1.id]);
   assert.equal(Number(audit.rows[0].bills), 2);
   assert.equal(Number(audit.rows[0].linked_payments), 2);
-  assert.equal(Number(audit.rows[0].linked_refunds), 1);
+  assert.equal(Number(audit.rows[0].linked_refunds), 2);
   assert.equal(Number(audit.rows[0].split_audits), 1);
+  assert.equal(Number(audit.rows[0].refund_confirm_audits), 2);
 
   const zeroOrderId = randomUUID();
   const zeroItemId = randomUUID();
@@ -143,7 +167,7 @@ try {
   assert.deepEqual(zeroSplit.data.bills.map(b => b.status), ['paid','paid']);
   const zeroState = await request(base + '/orders/' + zeroOrderId + '/bills');
   assert.equal(zeroState.data.order.status, 'paid');
-  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, overpayment, cash settlement, bill-linked partial refund, audit linkage, zero-value settlement');
+  console.log('POSTGRES API E2E PASS: split allocation, payment guard, digital confirmation, idempotency, overpayment, cash settlement, bill-linked partial/full refunds, refund limits/idempotency, audit linkage, zero-value settlement');
 } finally {
   child.kill('SIGTERM');
   // The disposable PostgreSQL service is destroyed by the CI runner after this job.
