@@ -1,0 +1,104 @@
+// DineCloud Batch 4B: cashier shift lifecycle and cash movement ledger.
+export function calculateExpectedCash({ opening, cashSales, cashRefunds, cashIn, cashOut }) {
+  return opening + cashSales - cashRefunds + cashIn - cashOut;
+}
+
+export function registerCashDrawerRoutes(app, deps) {
+  const { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, money, tx, err, base } = deps;
+  const staffRoles = requireRoles('restaurant_admin','manager','cashier');
+  const managerRoles = requireRoles('restaurant_admin','manager');
+
+  async function snapshot(c, tenantId, shiftId, lock = false) {
+    const shift = (await c.query(
+      'SELECT id,cashier_id,status,opening_cash_ks,opened_at,closed_at,expected_cash_ks,counted_cash_ks,variance_ks,close_note FROM cash_drawer_shifts WHERE tenant_id=$1 AND id=$2' + (lock ? ' FOR UPDATE' : ''),
+      [tenantId, shiftId]
+    )).rows[0];
+    if (!shift) throw err(404,'Cashier shift not found');
+    const totals = (await c.query(`SELECT
+      COALESCE((SELECT SUM(amount_ks) FROM payments WHERE tenant_id=$1 AND shift_id=$2 AND method='cash' AND status='confirmed'),0)::bigint AS cash_sales_ks,
+      COALESCE((SELECT SUM(r.amount_ks) FROM payment_refunds r JOIN payments p ON p.tenant_id=r.tenant_id AND p.id=r.payment_id
+        WHERE r.tenant_id=$1 AND r.shift_id=$2 AND r.status='confirmed' AND p.method='cash'),0)::bigint AS cash_refunds_ks,
+      COALESCE((SELECT SUM(amount_ks) FROM cash_drawer_movements WHERE tenant_id=$1 AND shift_id=$2 AND movement_type='cash_in'),0)::bigint AS cash_in_ks,
+      COALESCE((SELECT SUM(amount_ks) FROM cash_drawer_movements WHERE tenant_id=$1 AND shift_id=$2 AND movement_type='cash_out'),0)::bigint AS cash_out_ks`,[tenantId,shiftId])).rows[0];
+    const expected = Number(shift.opening_cash_ks)+Number(totals.cash_sales_ks)-Number(totals.cash_refunds_ks)+Number(totals.cash_in_ks)-Number(totals.cash_out_ks);
+    return {...shift,...totals,calculated_expected_cash_ks:expected};
+  }
+
+  app.get(base+'/cash-drawer/current',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
+    const result=await tx(req.tenantId,async c=>{
+      const row=(await c.query("SELECT id FROM cash_drawer_shifts WHERE tenant_id=$1 AND cashier_id=$2 AND status='open'",[req.tenantId,req.actor.id])).rows[0];
+      return row ? await snapshot(c,req.tenantId,row.id) : null;
+    });
+    res.json({shift:result});
+  }));
+
+  app.post(base+'/cash-drawer/shifts/open',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
+    const b=parse(z.object({opening_cash_ks:money}).strict(),req.body);
+    const result=await tx(req.tenantId,async c=>{
+      const member=(await c.query('SELECT active FROM memberships WHERE tenant_id=$1 AND user_id=$2',[req.tenantId,req.actor.id])).rows[0];
+      if(!member?.active)throw err(403,'Active tenant membership required');
+      const existing=(await c.query("SELECT id FROM cash_drawer_shifts WHERE tenant_id=$1 AND cashier_id=$2 AND status='open' FOR UPDATE",[req.tenantId,req.actor.id])).rows[0];
+      if(existing)return { ...(await snapshot(c,req.tenantId,existing.id)),duplicate:true };
+      const row=(await c.query(`INSERT INTO cash_drawer_shifts(tenant_id,cashier_id,opening_cash_ks,opened_by)
+        VALUES($1,$2,$3,$2) RETURNING id`,[req.tenantId,req.actor.id,b.opening_cash_ks])).rows[0];
+      await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',
+        [req.tenantId,req.actor.id,'cash_drawer.shift_opened',row.id,JSON.stringify({opening_cash_ks:b.opening_cash_ks})]);
+      return {...(await snapshot(c,req.tenantId,row.id)),duplicate:false};
+    });
+    res.status(result.duplicate?200:201).json(result);
+  }));
+
+  app.post(base+'/cash-drawer/movements',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
+    const b=parse(z.object({idempotency_key:uuid,movement_type:z.enum(['cash_in','cash_out']),amount_ks:money.min(1),reason:z.string().trim().min(2).max(240)}).strict(),req.body);
+    const result=await tx(req.tenantId,async c=>{
+      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':cash-movement:'+b.idempotency_key]);
+      const duplicate=(await c.query('SELECT id,shift_id,movement_type,amount_ks,reason FROM cash_drawer_movements WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key])).rows[0];
+      if(duplicate){if(duplicate.shift_id!==(await c.query("SELECT id FROM cash_drawer_shifts WHERE tenant_id=$1 AND cashier_id=$2 AND status='open'",[req.tenantId,req.actor.id])).rows[0]?.id)throw err(409,'Idempotency key already used');return {movement:duplicate,duplicate:true};}
+      const shift=(await c.query("SELECT id FROM cash_drawer_shifts WHERE tenant_id=$1 AND cashier_id=$2 AND status='open' FOR UPDATE",[req.tenantId,req.actor.id])).rows[0];
+      if(!shift)throw err(409,'Open a cashier shift before recording cash movements');
+      if(b.movement_type==='cash_out'){
+        const s=await snapshot(c,req.tenantId,shift.id);
+        if(b.amount_ks>s.calculated_expected_cash_ks)throw err(422,'Cash out exceeds the available drawer balance');
+      }
+      const movement=(await c.query(`INSERT INTO cash_drawer_movements(tenant_id,shift_id,movement_type,amount_ks,reason,idempotency_key,created_by)
+        VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,shift_id,movement_type,amount_ks,reason,created_at`,
+        [req.tenantId,shift.id,b.movement_type,b.amount_ks,b.reason,b.idempotency_key,req.actor.id])).rows[0];
+      await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',
+        [req.tenantId,req.actor.id,'cash_drawer.'+b.movement_type,movement.id,JSON.stringify({shift_id:shift.id,amount_ks:b.amount_ks,reason:b.reason})]);
+      return {movement,duplicate:false};
+    });
+    res.status(result.duplicate?200:201).json(result);
+  }));
+
+  app.get(base+'/cash-drawer/shifts/:id',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
+    const id=parse(uuid,req.params.id);
+    const result=await tx(req.tenantId,async c=>{
+      const s=await snapshot(c,req.tenantId,id);
+      if(s.cashier_id!==req.actor.id&&!['restaurant_admin','manager'].includes(req.role))throw err(403,'Shift access denied');
+      const movements=(await c.query('SELECT id,movement_type,amount_ks,reason,created_at FROM cash_drawer_movements WHERE tenant_id=$1 AND shift_id=$2 ORDER BY created_at,id',[req.tenantId,id])).rows;
+      return {...s,movements};
+    });
+    res.json(result);
+  }));
+
+  app.post(base+'/cash-drawer/shifts/:id/close',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
+    const id=parse(uuid,req.params.id);
+    const b=parse(z.object({counted_cash_ks:money,close_note:z.string().trim().max(500).default('')}).strict(),req.body);
+    const result=await tx(req.tenantId,async c=>{
+      const s=await snapshot(c,req.tenantId,id,true);
+      if(s.cashier_id!==req.actor.id&&!['restaurant_admin','manager'].includes(req.role))throw err(403,'Shift close access denied');
+      if(s.status==='closed')return {...s,duplicate:true};
+      const expected=s.calculated_expected_cash_ks,variance=b.counted_cash_ks-expected;
+      const closed=(await c.query(`UPDATE cash_drawer_shifts SET status='closed',closed_at=now(),closed_by=$3,
+        expected_cash_ks=$4,counted_cash_ks=$5,variance_ks=$6,close_note=$7
+        WHERE tenant_id=$1 AND id=$2 AND status='open'
+        RETURNING id,status,expected_cash_ks,counted_cash_ks,variance_ks,closed_at,close_note`,
+        [req.tenantId,id,req.actor.id,expected,b.counted_cash_ks,variance,b.close_note])).rows[0];
+      if(!closed)throw err(409,'Shift was already closed');
+      await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',
+        [req.tenantId,req.actor.id,'cash_drawer.shift_closed',id,JSON.stringify({expected_cash_ks:expected,counted_cash_ks:b.counted_cash_ks,variance_ks:variance,close_note:b.close_note})]);
+      return {...s,...closed,duplicate:false};
+    });
+    res.json(result);
+  }));
+}
