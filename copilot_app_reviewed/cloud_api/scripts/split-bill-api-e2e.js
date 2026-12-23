@@ -73,6 +73,9 @@ try {
     [orderItemA,tenantId,orderId,menuId,orderItemB]);
 
   await waitForServer();
+  const readiness = await fetch('http://127.0.0.1:18991/ready');
+  assert.equal(readiness.status, 200, 'readiness must require both runtime and platform database connections');
+  assert.deepEqual(await readiness.json(), { ready: true, dependencies: { database: 'ok', platform_database: 'ok' } });
   const base = '/v1/tenants/' + tenantId;
   const crossTenantApi = await request('/v1/tenants/' + crossTenantId + '/menu');
   assert.equal(crossTenantApi.status,403,'a tenant member must not access another tenant API');
