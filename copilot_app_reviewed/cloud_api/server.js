@@ -3,6 +3,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import pg from 'pg';
+import { createHmac } from 'node:crypto';
 import argon2 from 'argon2';
 import jwt from 'jsonwebtoken';
 import path from 'node:path';
@@ -26,6 +27,23 @@ const requirePlatformPool = () => {
   if (!platformPool) throw err(503, 'Platform control-plane database connection is not configured');
   return platformPool;
 };
+const tenantContextSecret = process.env.TENANT_CONTEXT_HMAC_SECRET;
+if (!tenantContextSecret || Buffer.byteLength(tenantContextSecret, 'utf8') < 32 || !platformPool) {
+  throw new Error('TENANT_CONTEXT_HMAC_SECRET (32+ bytes) and PLATFORM_DATABASE_URL are required');
+}
+const contextSecretState = await platformPool.query(
+  'SELECT public.app_configure_context_secret($1) AS ok',
+  [tenantContextSecret]
+);
+if (contextSecretState.rows[0]?.ok !== true) {
+  throw new Error('Tenant context secret does not match the database bootstrap secret; refusing to start');
+}
+const signTenantContext = (tenantId, actorId) => {
+  const expiresAt = Math.floor(Date.now() / 1000) + 60;
+  const payload = tenantId + '.' + actorId + '.' + expiresAt;
+  const signature = createHmac('sha256', tenantContextSecret).update(payload).digest('hex');
+  return payload + '.' + signature;
+};
 const app = express();
 app.disable('x-powered-by');
 app.use(helmet());
@@ -39,12 +57,12 @@ const uuid = z.string().uuid();
 const tpath = z.object({ tenantId: uuid });
 const money = z.number().int().min(0).max(1000000000);
 const parse = (schema, value) => schema.parse(value);
-const tx = async (tenantId, fn, actorId = null) => {
+const tx = async (tenantId, actorId, fn) => {
+  if (!tenantId || !actorId) throw err(401, 'Verified tenant actor context required');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    if (tenantId) await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-    if (actorId) await client.query("SELECT set_config('app.actor_id', $1, true)", [actorId]);
+    await client.query("SELECT set_config('app.context_token', $1, true)", [signTenantContext(tenantId, actorId)]);
     const result = await fn(client);
     await client.query('COMMIT');
     return result;
@@ -85,6 +103,7 @@ async function tenantGuard(req, res, next) {
     const result = await pool.query(`SELECT m.role,t.status,s.status AS subscription_status,s.current_period_end
       FROM memberships m JOIN tenants t ON t.id=m.tenant_id
       JOIN subscriptions s ON s.tenant_id=t.id
+      JOIN users u ON u.id=m.user_id AND u.disabled=false AND u.platform_admin=false
       WHERE m.tenant_id=$1 AND m.user_id=$2 AND m.active=true`, [tenantId, req.actor.id]);
     if (!result.rowCount) throw err(403, 'No tenant membership');
     const membership = result.rows[0];
@@ -188,27 +207,27 @@ app.patch('/v1/owner/tenants/:id', actor, owner, asyncH(async (req, res) => {
 }));
 
 app.get(base + '/categories', actor, tenantGuard, asyncH(async (req, res) => {
-  const rows = await tx(req.tenantId, async client => (await client.query('SELECT id,name,sort_order FROM menu_categories WHERE tenant_id=$1 ORDER BY sort_order,name', [req.tenantId])).rows);
+  const rows = await tx(req.tenantId, req.actor.id, async client => (await client.query('SELECT id,name,sort_order FROM menu_categories WHERE tenant_id=$1 ORDER BY sort_order,name', [req.tenantId])).rows);
   res.json(rows);
 }));
 app.post(base + '/categories', actor, tenantGuard, requireRoles('restaurant_admin', 'manager'), asyncH(async (req, res) => {
   const body = parse(z.object({ name: z.string().trim().min(1).max(120), sort_order: z.number().int().min(-10000).max(10000).default(0) }).strict(), req.body);
-  const row = await tx(req.tenantId, async client => (await client.query('INSERT INTO menu_categories(tenant_id,name,sort_order) VALUES($1,$2,$3) RETURNING id,name,sort_order', [req.tenantId, body.name, body.sort_order])).rows[0]);
+  const row = await tx(req.tenantId, req.actor.id, async client => (await client.query('INSERT INTO menu_categories(tenant_id,name,sort_order) VALUES($1,$2,$3) RETURNING id,name,sort_order', [req.tenantId, body.name, body.sort_order])).rows[0]);
   res.status(201).json(row);
 }));
 app.get(base + '/menu', actor, tenantGuard, asyncH(async (req, res) => {
-  const rows = await tx(req.tenantId, async client => (await client.query('SELECT id,category_id,name,price_ks,is_active FROM menu_items WHERE tenant_id=$1 ORDER BY name LIMIT 1000', [req.tenantId])).rows);
+  const rows = await tx(req.tenantId, req.actor.id, async client => (await client.query('SELECT id,category_id,name,price_ks,is_active FROM menu_items WHERE tenant_id=$1 ORDER BY name LIMIT 1000', [req.tenantId])).rows);
   res.json(rows);
 }));
 app.post(base + '/menu', actor, tenantGuard, requireRoles('restaurant_admin', 'manager'), asyncH(async (req, res) => {
   const body = parse(z.object({ name: z.string().trim().min(1).max(160), category_id: uuid.nullable().default(null), price_ks: money, is_active: z.boolean().default(true) }).strict(), req.body);
-  const row = await tx(req.tenantId, async client => (await client.query('INSERT INTO menu_items(tenant_id,name,category_id,price_ks,is_active) VALUES($1,$2,$3,$4,$5) RETURNING *', [req.tenantId, body.name, body.category_id, body.price_ks, body.is_active])).rows[0]);
+  const row = await tx(req.tenantId, req.actor.id, async client => (await client.query('INSERT INTO menu_items(tenant_id,name,category_id,price_ks,is_active) VALUES($1,$2,$3,$4,$5) RETURNING *', [req.tenantId, body.name, body.category_id, body.price_ks, body.is_active])).rows[0]);
   res.status(201).json(row);
 }));
 app.patch(base + '/menu/:id', actor, tenantGuard, requireRoles('restaurant_admin', 'manager'), asyncH(async (req, res) => {
   const id = parse(uuid, req.params.id);
   const body = parse(z.object({ name: z.string().trim().min(1).max(160).optional(), category_id: uuid.nullable().optional(), price_ks: money.optional(), is_active: z.boolean().optional() }).strict().refine(value => Object.keys(value).length > 0), req.body);
-  const row = await tx(req.tenantId, async client => (await client.query(
+  const row = await tx(req.tenantId, req.actor.id, async client => (await client.query(
     'UPDATE menu_items SET name=COALESCE($3,name), category_id=CASE WHEN $4::boolean THEN $5::uuid ELSE category_id END, price_ks=COALESCE($6,price_ks),is_active=COALESCE($7,is_active) WHERE tenant_id=$1 AND id=$2 RETURNING *',
     [req.tenantId, id, body.name || null, Object.hasOwn(body, 'category_id'), body.category_id ?? null, body.price_ks ?? null, body.is_active ?? null]
   )).rows[0]);
@@ -216,12 +235,12 @@ app.patch(base + '/menu/:id', actor, tenantGuard, requireRoles('restaurant_admin
   res.json(row);
 }));
 app.get(base + '/tables', actor, tenantGuard, asyncH(async (req, res) => {
-  const rows = await tx(req.tenantId, async client => (await client.query('SELECT id,label,is_active FROM dining_tables WHERE tenant_id=$1 ORDER BY label LIMIT 500', [req.tenantId])).rows);
+  const rows = await tx(req.tenantId, req.actor.id, async client => (await client.query('SELECT id,label,is_active FROM dining_tables WHERE tenant_id=$1 ORDER BY label LIMIT 500', [req.tenantId])).rows);
   res.json(rows);
 }));
 app.post(base + '/tables', actor, tenantGuard, requireRoles('restaurant_admin', 'manager'), asyncH(async (req, res) => {
   const body = parse(z.object({ label: z.string().trim().min(1).max(40) }).strict(), req.body);
-  const row = await tx(req.tenantId, async client => (await client.query('INSERT INTO dining_tables(tenant_id,label) VALUES($1,$2) RETURNING id,label,is_active', [req.tenantId, body.label])).rows[0]);
+  const row = await tx(req.tenantId, req.actor.id, async client => (await client.query('INSERT INTO dining_tables(tenant_id,label) VALUES($1,$2) RETURNING id,label,is_active', [req.tenantId, body.label])).rows[0]);
   res.status(201).json(row);
 }));
 registerRestaurantCoreRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, money, tx, err, base });
@@ -238,7 +257,7 @@ const checkoutSchema = z.object({
 }).strict().refine(value => value.order_type !== 'takeaway' || value.dining_table_id === null, { message: 'Takeaway cannot have dining table' });
 app.post(base + '/orders/checkout', actor, tenantGuard, requireRoles('restaurant_admin', 'manager', 'cashier'), asyncH(async (req, res) => {
   const body = parse(checkoutSchema, req.body);
-  const result = await tx(req.tenantId, async client => {
+  const result = await tx(req.tenantId, req.actor.id, async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [req.tenantId + ':' + body.idempotency_key]);
     const old = await client.query('SELECT id,order_number,total_ks,status FROM orders WHERE tenant_id=$1 AND idempotency_key=$2', [req.tenantId, body.idempotency_key]);
     if (old.rowCount) return { ...old.rows[0], duplicate: true };
@@ -274,11 +293,11 @@ app.post(base + '/orders/checkout', actor, tenantGuard, requireRoles('restaurant
 }));
 app.get(base + '/orders', actor, tenantGuard, requireRoles('restaurant_admin', 'manager', 'cashier', 'waiter'), asyncH(async (req, res) => {
   const limit = parse(z.coerce.number().int().min(1).max(100).default(50), req.query.limit);
-  const rows = await tx(req.tenantId, async client => (await client.query('SELECT id,order_number,order_type,status,total_ks,created_at FROM orders WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT $2', [req.tenantId, limit])).rows);
+  const rows = await tx(req.tenantId, req.actor.id, async client => (await client.query('SELECT id,order_number,order_type,status,total_ks,created_at FROM orders WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT $2', [req.tenantId, limit])).rows);
   res.json(rows);
 }));
 app.get(base + '/reports/daily', actor, tenantGuard, requireRoles('restaurant_admin', 'manager'), asyncH(async (req, res) => {
-  const rows = await tx(req.tenantId, async client => (await client.query(`SELECT (created_at AT TIME ZONE 'Asia/Yangon')::date AS business_date,COUNT(*)::integer AS orders,COALESCE(SUM(total_ks),0)::text AS gross_ks
+  const rows = await tx(req.tenantId, req.actor.id, async client => (await client.query(`SELECT (created_at AT TIME ZONE 'Asia/Yangon')::date AS business_date,COUNT(*)::integer AS orders,COALESCE(SUM(total_ks),0)::text AS gross_ks
     FROM orders WHERE tenant_id=$1 AND status='paid' AND created_at>=now()-interval '30 days' GROUP BY 1 ORDER BY 1 DESC`, [req.tenantId])).rows);
   res.json(rows);
 }));
