@@ -182,7 +182,7 @@ try {
   const closedShift=await request(base+'/cash-drawer/shifts/'+shiftId+'/close','POST',{counted_cash_ks:5200,close_note:'CI balanced drawer'});
   assert.equal(closedShift.status,200,JSON.stringify(closedShift.data));
   assert.equal(closedShift.data.status,'closed');
-  assert.equal(closedShift.data.variance_ks,0);
+  assert.equal(Number(closedShift.data.variance_ks),0);
   const duplicateClose=await request(base+'/cash-drawer/shifts/'+shiftId+'/close','POST',{counted_cash_ks:5000,close_note:'duplicate close'});
   assert.equal(duplicateClose.status,200);
   assert.equal(duplicateClose.data.duplicate,true,'shift close must be idempotent');
