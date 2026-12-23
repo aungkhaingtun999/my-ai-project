@@ -125,20 +125,20 @@ export function registerPaymentRoutes(app, deps) {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':refund:'+b.idempotency_key]);
       const duplicate=(await c.query('SELECT id,payment_id,order_id,amount_ks,status,reason,reference FROM payment_refunds WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key])).rows[0];
       if(duplicate){if(duplicate.payment_id!==paymentId)throw err(409,'Refund idempotency key already used for another payment');return {refund:duplicate,duplicate:true};}
-      const ref=(await c.query('SELECT id,order_id FROM payments WHERE tenant_id=$1 AND id=$2',[req.tenantId,paymentId])).rows[0];
+      const ref=(await c.query('SELECT id,order_id,bill_id FROM payments WHERE tenant_id=$1 AND id=$2',[req.tenantId,paymentId])).rows[0];
       if(!ref)throw err(404,'Payment not found');
       const order=(await c.query("SELECT id,status FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,ref.order_id])).rows[0];
       if(!order||!['paid','refunded'].includes(order.status))throw err(409,'Only paid orders can be refunded');
-      const p=(await c.query("SELECT id,order_id,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,paymentId])).rows[0];
+      const p=(await c.query("SELECT id,order_id,bill_id,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,paymentId])).rows[0];
       if(!p||p.order_id!==order.id)throw err(409,'Payment order changed during refund');
       if(p.status!=='confirmed')throw err(409,'Only confirmed payments can be refunded');
       const reserved=(await c.query("SELECT COALESCE(SUM(amount_ks),0)::bigint AS amount FROM payment_refunds WHERE tenant_id=$1 AND payment_id=$2 AND status IN ('pending','confirmed')",[req.tenantId,paymentId])).rows[0];
       const refundable=Number(p.amount_ks)-Number(reserved.amount);
       if(!canRefund(b.amount_ks,refundable))throw err(422,'Refund exceeds the unreserved refundable amount');
-      const refund=(await c.query(`INSERT INTO payment_refunds(tenant_id,order_id,payment_id,idempotency_key,amount_ks,status,reason,reference,created_by)
-        VALUES($1,$2,$3,$4,$5,'pending',$6,$7,$8)
-        RETURNING id,payment_id,order_id,amount_ks,status,reason,reference,created_at`,
-        [req.tenantId,p.order_id,paymentId,b.idempotency_key,b.amount_ks,b.reason,b.reference,req.actor.id])).rows[0];
+      const refund=(await c.query(`INSERT INTO payment_refunds(tenant_id,order_id,payment_id,bill_id,idempotency_key,amount_ks,status,reason,reference,created_by)
+        VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8,$9)
+        RETURNING id,payment_id,order_id,bill_id,amount_ks,status,reason,reference,created_at`,
+        [req.tenantId,p.order_id,paymentId,p.bill_id,b.idempotency_key,b.amount_ks,b.reason,b.reference,req.actor.id])).rows[0];
       await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'refund.requested',p.order_id,JSON.stringify({refund_id:refund.id,payment_id:paymentId,amount_ks:b.amount_ks,reason:b.reason})]);
       return {refund,duplicate:false};
     });
