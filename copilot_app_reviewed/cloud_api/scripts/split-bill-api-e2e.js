@@ -184,7 +184,7 @@ try {
   assert.equal(shiftSnapshot.data.calculated_expected_cash_ks,5200);
 
   const closedShift=await request(base+'/cash-drawer/shifts/'+shiftId+'/close','POST',{counted_cash_ks:5200,close_note:'CI balanced drawer'});
-  assert.equal(closedShift.status,200,JSON.stringify(closedShift.data));
+  assert.equal(closedShift.status,200,JSON.stringify({data:closedShift.data,logs}));
   assert.equal(closedShift.data.status,'closed');
   assert.equal(Number(closedShift.data.variance_ks),0);
   const duplicateClose=await request(base+'/cash-drawer/shifts/'+shiftId+'/close','POST',{counted_cash_ks:5000,close_note:'duplicate close'});
