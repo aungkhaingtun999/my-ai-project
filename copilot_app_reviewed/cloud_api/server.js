@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { z, ZodError } from 'zod';
 import { registerRestaurantCoreRoutes } from './restaurant-core-routes.js';
 import { registerKitchenRoutes } from './kitchen-routes.js';
+import { registerPaymentRoutes } from './payment-routes.js';
 
 if (!process.env.DATABASE_URL || !process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
   throw new Error('DATABASE_URL and a random JWT_SECRET of at least 32 characters are required');
@@ -170,6 +171,7 @@ app.post(base + '/tables', actor, tenantGuard, requireRoles('restaurant_admin', 
 }));
 registerRestaurantCoreRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, money, tx, err, base });
 registerKitchenRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, tx, err, base });
+registerPaymentRoutes(app, { actor, tenantGuard, requireRoles, asyncH, parse, z, uuid, money, tx, err, base });
 
 const checkoutSchema = z.object({
   idempotency_key: uuid, order_type: z.enum(['dine_in', 'takeaway']), dining_table_id: uuid.nullable().default(null),
