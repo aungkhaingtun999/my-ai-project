@@ -21,6 +21,13 @@ export function registerPaymentRoutes(app, deps) {
     return result.rows[0] || null;
   }
 
+  app.get(base + '/orders/paid', actor, tenantGuard, managerRoles, asyncH(async(req,res)=>{
+    const rows=await tx(req.tenantId,async c=>(await c.query(`SELECT id,order_number,status,total_ks,closed_at,created_at
+      FROM orders WHERE tenant_id=$1 AND status IN ('paid','refunded')
+      ORDER BY closed_at DESC NULLS LAST,created_at DESC LIMIT 100`,[req.tenantId])).rows);
+    res.json(rows);
+  }));
+
   app.get(base + '/orders/:id/payments', actor, tenantGuard, paymentRoles, asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id);
     const result=await tx(req.tenantId,async c=>{
