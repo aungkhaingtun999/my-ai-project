@@ -1,4 +1,10 @@
 // DineCloud Batch 4B: cashier shift lifecycle and cash movement ledger.
+export async function requireOpenCashShiftId(c, tenantId, cashierId) {
+  const row=(await c.query("SELECT id FROM cash_drawer_shifts WHERE tenant_id=$1 AND cashier_id=$2 AND status='open' FOR UPDATE",[tenantId,cashierId])).rows[0];
+  if(!row)throw Object.assign(new Error('Open a cashier shift before accepting cash payments'),{status:409});
+  return row.id;
+}
+
 export function calculateExpectedCash({ opening, cashSales, cashRefunds, cashIn, cashOut }) {
   return opening + cashSales - cashRefunds + cashIn - cashOut;
 }
