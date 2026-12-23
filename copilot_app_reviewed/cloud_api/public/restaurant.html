@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111827"><title>DineCloud · Restaurant Portal</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body><main>
+<p class="brand">DINECLOUD RESTAURANT PORTAL</p>
+<section id="loginPanel" class="panel">
+<h1>Restaurant Owner Login</h1>
+<p class="sub">Sign in to your restaurant workspace. Platform administration is separate.</p>
+<form id="loginForm">
+<label for="email">Restaurant Owner email</label><input id="email" type="email" autocomplete="username" maxlength="254" required>
+<label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
+<div class="actions"><button id="loginButton" type="submit">Sign in</button></div>
+<p id="loginMessage" class="message" role="alert" aria-live="polite"></p>
+</form></section>
+<section id="portalPanel" class="panel hidden">
+<div class="top"><div><h1 id="tenantName">Restaurant workspace</h1><p id="identity" class="sub"></p></div><button id="logoutButton" class="secondary" type="button">Sign out</button></div>
+<label for="tenantSelect">Your restaurant</label><select id="tenantSelect"></select>
+<p id="portalMessage" class="message" role="status" aria-live="polite"></p>
+<div class="section-heading"><h2>Workspace overview</h2><p class="hint">This information is limited to your active tenant membership.</p></div>
+<div class="tenant-fields">
+<article class="tenant-card"><strong>Menu categories</strong><h2 id="categoryCount">—</h2></article>
+<article class="tenant-card"><strong>Menu items</strong><h2 id="menuCount">—</h2></article>
+<article class="tenant-card"><strong>Dining tables</strong><h2 id="tableCount">—</h2></article>
+<article class="tenant-card"><strong>Recent orders</strong><h2 id="orderCount">—</h2></article>
+</div>
+<div class="section-heading"><h2>Menu items</h2></div><div id="menuList" class="tenant-list"></div>
+</section>
+<footer>Restaurant workspace · Sign out when finished</footer>
+</main><script src="/restaurant.js?v=1" defer></script></body></html>
