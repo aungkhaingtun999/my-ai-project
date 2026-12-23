@@ -23,6 +23,7 @@ jobs:
           node --check copilot_app_reviewed/cloud_api/restaurant-core-routes.js
           node --check copilot_app_reviewed/cloud_api/kitchen-routes.js
           node --check copilot_app_reviewed/cloud_api/payment-routes.js
+          node --check copilot_app_reviewed/cloud_api/test/payment-ledger.test.js
           node --check copilot_app_reviewed/cloud_api/bootstrap-owner.js
           node --check copilot_app_reviewed/cloud_api/public/app.js
           node --check copilot_app_reviewed/cloud_api/public/restaurant.js
@@ -30,6 +31,6 @@ jobs:
           node --check copilot_app_reviewed/cloud_api/public/floor.js
           node --check copilot_app_reviewed/cloud_api/public/kitchen.js
           node --check copilot_app_reviewed/cloud_api/public/pos-core.js
-      - name: Run POS calculation regression tests
+      - name: Run POS and payment ledger regression tests
         working-directory: copilot_app_reviewed/cloud_api
         run: npm test
