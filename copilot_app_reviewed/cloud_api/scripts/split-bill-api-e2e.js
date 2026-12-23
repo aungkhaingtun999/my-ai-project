@@ -117,6 +117,25 @@ try {
     await apiProbe.end();
   }
 
+  const platformProbe = new pg.Client({ connectionString: process.env.PLATFORM_DATABASE_URL });
+  await platformProbe.connect();
+  try {
+    const platformRead = await platformProbe.query('SELECT id FROM users WHERE id=$1',[ownerId]);
+    assert.equal(platformRead.rowCount,1,'dedicated platform role must retain control-plane reads');
+    await assert.rejects(
+      platformProbe.query('UPDATE users SET platform_admin=false WHERE id=$1',[ownerId]),
+      error => error.code === '42501',
+      'platform connection must not be able to alter platform_admin'
+    );
+    await assert.rejects(
+      platformProbe.query('DELETE FROM memberships WHERE tenant_id=$1 AND user_id=$2',[tenantId,userId]),
+      error => error.code === '42501',
+      'platform connection must not delete memberships'
+    );
+  } finally {
+    await platformProbe.end();
+  }
+
   const createdTenant = await request('/v1/owner/tenants','POST',{
     name:'CI Provisioned Tenant',slug:'ci-provisioned-'+ownerId.slice(0,8),plan:'starter',
     period_end:new Date(Date.now()+30*86400000).toISOString(),
