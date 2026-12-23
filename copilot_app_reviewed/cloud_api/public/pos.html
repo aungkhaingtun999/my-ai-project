@@ -1,26 +1,27 @@
 <!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#111827"><title>DineCloud · POS</title><link rel="stylesheet" href="/styles.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#111827"><title>DineCloud · POS</title><link rel="stylesheet" href="/styles.css"></head>
 <body><main class="pos-app"><p class="brand">DINECLOUD POINT OF SALE</p><section class="panel">
 <div class="top"><div><h1>Point of Sale</h1><p id="identity" class="sub">Restaurant workspace</p></div><div class="actions"><a href="/restaurant.html">Back to workspace</a><button id="logout" class="secondary" type="button">Sign out</button></div></div>
 <label for="tenant">Restaurant</label><select id="tenant"></select><p id="status" class="message" role="status" aria-live="polite"></p>
 <div class="section-heading"><h2>Menu</h2><p class="hint">Tap an item to add it to the order.</p></div><div id="menu" class="pos-menu-grid"></div>
 <div class="section-heading"><h2>Current order</h2></div><div id="cart" class="tenant-list pos-cart">No items selected.</div>
-<div class="section-heading"><h2>Order details</h2></div>
-<div class="pos-form-grid">
+<div class="section-heading"><h2>Order details</h2></div><div class="pos-form-grid">
 <div><label for="orderType">Order type</label><select id="orderType"><option value="dine_in">Dine-in</option><option value="takeaway">Takeaway</option></select></div>
 <div id="tableWrap"><label for="table">Dining table</label><select id="table"></select><p class="hint" id="tableHint"></p></div>
 <div><label for="discount">Discount (MMK)</label><input id="discount" type="number" min="0" max="1000000000" step="1" value="0"></div>
-<div><label for="received">Cash received (MMK)</label><input id="received" type="number" min="0" max="1000000000" step="1" value="0"></div>
 </div>
-<div class="tenant-card pos-summary">
-<div class="pos-total-row"><span>Subtotal</span><strong id="subtotal">0 MMK</strong></div>
-<div class="pos-total-row"><span>Discount</span><strong id="discountTotal">0 MMK</strong></div>
-<div class="pos-total-row pos-grand-total"><span>Total</span><strong id="total">0 MMK</strong></div>
-<div class="pos-total-row"><span id="cashLabel">Cash received</span><strong id="receivedTotal">0 MMK</strong></div>
-<div class="pos-total-row"><span>Change</span><strong id="change">0 MMK</strong></div>
-<div class="pos-total-row"><span>Still due</span><strong id="due">0 MMK</strong></div>
-<div class="actions"><button id="checkout" type="button" disabled>Complete cash payment</button><button id="clear" class="secondary" type="button">Clear order</button></div>
-<p id="receipt" class="message" role="status" aria-live="polite"></p>
-</div></section><footer>Cash checkout · Tenant-scoped session</footer></main>
-<script type="module" src="/pos.js?v=2"></script></body></html>
+<div class="section-heading"><h2>Payment</h2><p class="hint">Split payments are supported. Cash confirms immediately; KPay, Wave Money, card and bank transfer stay pending until manually confirmed.</p></div>
+<div class="pos-form-grid">
+<div><label for="paymentMethod">Payment method</label><select id="paymentMethod"><option value="cash">Cash</option><option value="kpay">KPay</option><option value="wave_money">Wave Money</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option></select></div>
+<div><label for="paymentAmount">Amount (MMK)</label><input id="paymentAmount" type="number" min="1" max="1000000000" step="1" value="0"></div>
+<div><label for="received">Cash received (MMK)</label><input id="received" type="number" min="0" max="1000000000" step="1" value="0"></div>
+<div><label for="paymentReference">Payment reference</label><input id="paymentReference" maxlength="160" placeholder="Required for non-cash payments"></div>
+</div>
+<div class="tenant-card pos-summary"><div class="pos-total-row"><span>Subtotal</span><strong id="subtotal">0 MMK</strong></div><div class="pos-total-row"><span>Discount</span><strong id="discountTotal">0 MMK</strong></div><div class="pos-total-row pos-grand-total"><span>Total</span><strong id="total">0 MMK</strong></div>
+<div class="pos-total-row"><span>Paid</span><strong id="paid">0 MMK</strong></div><div class="pos-total-row"><span>Pending</span><strong id="pending">0 MMK</strong></div><div class="pos-total-row"><span>Balance due</span><strong id="due">0 MMK</strong></div>
+<div class="actions"><button id="checkout" type="button" disabled>Add payment</button><button id="clear" class="secondary" type="button">Clear new order</button></div><p id="receipt" class="message" role="status" aria-live="polite"></p></div>
+<div class="section-heading"><h2>Payment confirmation</h2><p class="hint">Managers and restaurant admins can confirm pending digital payments or mark them failed.</p></div><div id="paymentList" class="tenant-list">No active order.</div>
+<div class="section-heading"><h2>Refunds</h2><p class="hint">Manager/admin only. Request a partial refund, then confirm it after the money has actually been returned.</p></div>
+<div class="pos-form-grid"><div><label for="refundOrder">Paid order</label><select id="refundOrder"><option value="">Load paid orders…</option></select></div><div><label for="refundPayment">Original payment</label><select id="refundPayment"><option value="">Choose payment</option></select></div><div><label for="refundAmount">Refund amount (MMK)</label><input id="refundAmount" type="number" min="1" step="1" value="0"></div><div><label for="refundReason">Reason</label><input id="refundReason" maxlength="240" placeholder="Reason for refund"></div></div>
+<div class="actions"><button id="requestRefund" type="button" disabled>Request refund</button></div><div id="refundList" class="tenant-list">Select a paid order to view refunds.</div>
+</section><footer>Multi-tender payment · Tenant-scoped session · KPay/Wave confirmation is manual</footer></main><script type="module" src="/pos.js?v=3"></script></body></html>
