@@ -212,6 +212,7 @@ try {
   const ownerWorkspace = await request('/v1/tenants/'+createdTenant.data.id+'/categories','GET',undefined,ownerLogin.data.access_token);
   assert.equal(ownerWorkspace.status,200,JSON.stringify(ownerWorkspace.data));
   const ownerBase = '/v1/tenants/' + createdTenant.data.id;
+  await admin.query('INSERT INTO menu_items(tenant_id,name,price_ks) VALUES($1,$2,$3)',[createdTenant.data.id,'CI Staff Context Probe',123]);
 
   // Staff provisioning is tenant-scoped and role-limited.
   const staffEmail = 'staff-' + ownerId + '@example.test';
