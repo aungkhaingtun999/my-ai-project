@@ -360,6 +360,16 @@ try {
   assert.equal(recipe.status,201,JSON.stringify(recipe.data));
   const supplier=await request(ownerBase+'/inventory/suppliers','POST',{name:'CI Dry Goods Supplier'},ownerLogin.data.access_token);
   assert.equal(supplier.status,201,JSON.stringify(supplier.data));
+  // UOM conversion: 500 g received into a kg-based ingredient must store 0.5 kg.
+  const oilIngredient=await request(ownerBase+'/inventory/ingredients','POST',{name:'CI Oil',base_unit:'kg'},ownerLogin.data.access_token);
+  assert.equal(oilIngredient.status,201,JSON.stringify(oilIngredient.data));
+  const oilReceipt=await request(ownerBase+'/inventory/receipts','POST',{
+    idempotency_key:randomUUID(),ingredient_id:oilIngredient.data.id,supplier_id:supplier.data.id,
+    batch_code:'CI-OIL-GRAM-INPUT',quantity:500,input_unit:'g',unit_cost_ks:0
+  },ownerLogin.data.access_token);
+  assert.equal(oilReceipt.status,201,JSON.stringify(oilReceipt.data));
+  assert.equal(Number(oilReceipt.data.batch.received_quantity),0.5,'grams must convert to kg base unit');
+  assert.equal(Number(oilReceipt.data.base_quantity),0.5);
   const oldLotKey=randomUUID(),newLotKey=randomUUID();
   const oldLot = await request(ownerBase+'/inventory/receipts','POST',{
     idempotency_key:oldLotKey,ingredient_id:ingredient.data.id,supplier_id:supplier.data.id,batch_code:'CI-FLOUR-OLD',
