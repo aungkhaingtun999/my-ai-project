@@ -408,6 +408,11 @@ try {
   },ownerLogin.data.access_token);
   assert.equal(duplicateLot.status,200);
   assert.equal(duplicateLot.data.duplicate,true,'inventory receipt must be idempotent');
+  const recipeCosts=await request(ownerBase+'/inventory/recipe-costs','GET',undefined,ownerLogin.data.access_token);
+  assert.equal(recipeCosts.status,200,JSON.stringify(recipeCosts.data));
+  const flourCost=recipeCosts.data.find(x=>x.menu_item_id===ownerMenu.data.id);
+  assert.ok(flourCost,'recipe costing must include the active menu recipe');
+  assert.equal(Number(flourCost.estimated_cost_per_yield_ks),327.273,'recipe cost must use remaining-lot weighted average cost');
   const consumptionBody={idempotency_key:randomUUID(),menu_item_id:ownerMenu.data.id,quantity:1};
   const consumed = await request(ownerBase+'/inventory/consume-recipe','POST',consumptionBody,ownerLogin.data.access_token);
   assert.equal(consumed.status,201,JSON.stringify(consumed.data));
