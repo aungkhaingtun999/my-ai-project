@@ -64,9 +64,9 @@ export function registerSplitBillRoutes(app, deps) {
           RETURNING id,bill_number,label,status,subtotal_ks,discount_ks,total_ks`,
           [req.tenantId,orderId,i+1,bill.label,bill.subtotal_ks,bill.discount_ks,bill.total_ks,req.actor.id])).rows[0];
         for(const item of bill.allocations){
-          await c.query(`INSERT INTO order_bill_items(tenant_id,bill_id,order_id,order_item_id,quantity,unit_price_ks,subtotal_ks,total_ks)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$7)`,
-            [req.tenantId,row.id,orderId,item.order_item_id,item.quantity,item.unit_price_ks,item.subtotal_ks]);
+          await c.query(`INSERT INTO order_bill_items(tenant_id,bill_id,order_id,order_item_id,quantity,unit_price_ks,subtotal_ks,discount_ks,total_ks)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+            [req.tenantId,row.id,orderId,item.order_item_id,item.quantity,item.unit_price_ks,item.subtotal_ks,item.discount_ks,item.total_ks]);
         }
         created.push(row);
       }
