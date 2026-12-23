@@ -28,6 +28,8 @@ Use `copilot_app_api` only for ordinary API operations. Use a separate login rol
 
 ## Current endpoints
 
+- `GET /health` — liveness check (runtime database).
+- `GET /ready` — readiness check (runtime and dedicated platform database must both be reachable; returns 503 when platform access is not configured).
 - `POST /v1/auth/login`
 - `GET /v1/me`
 - `GET /v1/owner/tenants`
