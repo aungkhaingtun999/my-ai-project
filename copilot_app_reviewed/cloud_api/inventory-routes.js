@@ -23,6 +23,60 @@ export function registerInventoryRoutes(app,deps){
    [req.tenantId,b.name,b.phone,b.notes])).rows[0]);
   res.status(201).json(row);
  }));
+ app.get(base+'/inventory/purchase-orders',actor,tenantGuard,managers,asyncH(async(req,res)=>{
+  const rows=await tx(req.tenantId,req.actor.id,async c=>(await c.query(`SELECT p.id,p.order_number,p.status,p.notes,p.created_at,s.id AS supplier_id,s.name AS supplier_name,
+   COALESCE(jsonb_agg(jsonb_build_object('id',l.id,'ingredient_id',l.ingredient_id,'ingredient_name',i.name,'ordered_quantity',l.ordered_quantity,'received_quantity',l.received_quantity,'unit_cost_ks',l.unit_cost_ks)) FILTER(WHERE l.id IS NOT NULL),'[]'::jsonb) AS lines
+   FROM inventory_purchase_orders p JOIN inventory_suppliers s ON s.tenant_id=p.tenant_id AND s.id=p.supplier_id
+   LEFT JOIN inventory_purchase_order_lines l ON l.tenant_id=p.tenant_id AND l.purchase_order_id=p.id
+   LEFT JOIN inventory_ingredients i ON i.tenant_id=l.tenant_id AND i.id=l.ingredient_id
+   WHERE p.tenant_id=$1 GROUP BY p.id,s.id ORDER BY p.created_at DESC LIMIT 200`,[req.tenantId])).rows);
+  res.json(rows);
+ }));
+ app.post(base+'/inventory/purchase-orders',actor,tenantGuard,managers,asyncH(async(req,res)=>{
+  const b=parse(z.object({supplier_id:uuid,order_number:z.string().trim().min(1).max(80),notes:z.string().trim().max(1000).default(''),lines:z.array(z.object({ingredient_id:uuid,quantity:qty,unit_cost_ks:z.number().int().min(0).max(1000000000).default(0)}).strict()).min(1).max(100)}).strict(),req.body);
+  if(new Set(b.lines.map(x=>x.ingredient_id)).size!==b.lines.length)throw err(422,'Duplicate ingredient in purchase order');
+  const result=await tx(req.tenantId,req.actor.id,async c=>{
+   const supplier=await c.query('SELECT id FROM inventory_suppliers WHERE tenant_id=$1 AND id=$2 AND is_active=true FOR SHARE',[req.tenantId,b.supplier_id]);
+   if(!supplier.rowCount)throw err(404,'Active supplier not found');
+   const ingredients=await c.query('SELECT id FROM inventory_ingredients WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND is_active=true FOR SHARE',[req.tenantId,b.lines.map(x=>x.ingredient_id)]);
+   if(ingredients.rowCount!==b.lines.length)throw err(422,'One or more ingredients are unavailable');
+   const po=(await c.query("INSERT INTO inventory_purchase_orders(tenant_id,supplier_id,order_number,notes,status,created_by) VALUES($1,$2,$3,$4,'ordered',$5) RETURNING id,order_number,status,supplier_id,notes,created_at",[req.tenantId,b.supplier_id,b.order_number,b.notes,req.actor.id])).rows[0];
+   for(const line of b.lines)await c.query('INSERT INTO inventory_purchase_order_lines(tenant_id,purchase_order_id,ingredient_id,ordered_quantity,unit_cost_ks) VALUES($1,$2,$3,$4,$5)',[req.tenantId,po.id,line.ingredient_id,line.quantity,line.unit_cost_ks]);
+   await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'inventory.purchase_order_created',po.id,JSON.stringify({line_count:b.lines.length})]);
+   return po;
+  });
+  res.status(201).json(result);
+ }));
+ app.post(base+'/inventory/purchase-orders/:id/receive',actor,tenantGuard,managers,asyncH(async(req,res)=>{
+  const purchaseOrderId=parse(uuid,req.params.id);
+  const b=parse(z.object({idempotency_key:uuid,receipts:z.array(z.object({line_id:uuid,quantity:qty,batch_code:z.string().trim().min(1).max(100),expiry_date:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).nullable().default(null)}).strict()).min(1).max(100)}).strict(),req.body);
+  const fingerprint=hash({operation:'purchase.receive',purchaseOrderId,...b});
+  const result=await tx(req.tenantId,req.actor.id,async c=>{
+   await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':inventory:'+b.idempotency_key]);
+   const prior=await c.query('SELECT request_hash,response_json FROM inventory_operations WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key]);
+   if(prior.rowCount){if(prior.rows[0].request_hash!==fingerprint)throw err(409,'Idempotency key reused with different purchase receipt');return {...prior.rows[0].response_json,duplicate:true};}
+   const po=(await c.query("SELECT id,supplier_id,status FROM inventory_purchase_orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[req.tenantId,purchaseOrderId])).rows[0];
+   if(!po||['cancelled','received'].includes(po.status))throw err(409,'Purchase order cannot receive stock');
+   const batches=[];
+   for(const item of b.receipts){
+    const line=(await c.query('SELECT l.id,l.ingredient_id,l.ordered_quantity,l.received_quantity,l.unit_cost_ks,i.base_unit FROM inventory_purchase_order_lines l JOIN inventory_ingredients i ON i.tenant_id=l.tenant_id AND i.id=l.ingredient_id WHERE l.tenant_id=$1 AND l.purchase_order_id=$2 AND l.id=$3 FOR UPDATE OF l',[req.tenantId,purchaseOrderId,item.line_id])).rows[0];
+    if(!line)throw err(404,'Purchase order line not found');
+    if(Number(line.received_quantity)+item.quantity>Number(line.ordered_quantity)+0.000001)throw err(409,'Receipt exceeds outstanding purchase quantity');
+    const batch=(await c.query('INSERT INTO inventory_batches(tenant_id,ingredient_id,supplier_id,batch_code,expiry_date,received_quantity,remaining_quantity,unit_cost_ks,created_by) VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8) RETURNING id,ingredient_id,batch_code,received_quantity,remaining_quantity,unit_cost_ks,expiry_date',[req.tenantId,line.ingredient_id,po.supplier_id,item.batch_code,item.expiry_date,item.quantity,line.unit_cost_ks,req.actor.id])).rows[0];
+    await c.query("INSERT INTO inventory_movements(tenant_id,ingredient_id,batch_id,movement_type,quantity_delta,idempotency_key,actor_id) VALUES($1,$2,$3,'receipt',$4,$5,$6)",[req.tenantId,line.ingredient_id,batch.id,item.quantity,b.idempotency_key,req.actor.id]);
+    await c.query('UPDATE inventory_purchase_order_lines SET received_quantity=received_quantity+$4 WHERE tenant_id=$1 AND purchase_order_id=$2 AND id=$3',[req.tenantId,purchaseOrderId,line.id,item.quantity]);
+    batches.push(batch);
+   }
+   const state=(await c.query("SELECT bool_and(received_quantity>=ordered_quantity) AS complete,bool_or(received_quantity>0) AS partial FROM inventory_purchase_order_lines WHERE tenant_id=$1 AND purchase_order_id=$2",[req.tenantId,purchaseOrderId])).rows[0];
+   const status=state.complete?'received':state.partial?'partially_received':'ordered';
+   await c.query('UPDATE inventory_purchase_orders SET status=$3,updated_at=now() WHERE tenant_id=$1 AND id=$2',[req.tenantId,purchaseOrderId,status]);
+   const response={purchase_order_id:purchaseOrderId,status,batches,duplicate:false};
+   await c.query("INSERT INTO inventory_operations(tenant_id,idempotency_key,operation_type,request_hash,response_json) VALUES($1,$2,'purchase.receive',$3,$4)",[req.tenantId,b.idempotency_key,fingerprint,JSON.stringify(response)]);
+   await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'inventory.purchase_order_received',purchaseOrderId,JSON.stringify({batch_count:batches.length,status})]);
+   return response;
+  });
+  res.status(result.duplicate?200:201).json(result);
+ }));
  app.get(base+'/inventory/ingredients',actor,tenantGuard,managers,asyncH(async(req,res)=>{
   const rows=await tx(req.tenantId,req.actor.id,async c=>(await c.query(
    'SELECT id,name,base_unit,is_active,created_at FROM inventory_ingredients WHERE tenant_id=$1 ORDER BY name',[req.tenantId])).rows);
