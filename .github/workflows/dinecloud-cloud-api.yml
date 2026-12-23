@@ -22,6 +22,7 @@ jobs:
           node --check copilot_app_reviewed/cloud_api/server.js
           node --check copilot_app_reviewed/cloud_api/restaurant-core-routes.js
           node --check copilot_app_reviewed/cloud_api/kitchen-routes.js
+          node --check copilot_app_reviewed/cloud_api/payment-routes.js
           node --check copilot_app_reviewed/cloud_api/bootstrap-owner.js
           node --check copilot_app_reviewed/cloud_api/public/app.js
           node --check copilot_app_reviewed/cloud_api/public/restaurant.js
