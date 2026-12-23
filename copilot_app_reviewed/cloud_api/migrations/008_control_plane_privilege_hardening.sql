@@ -13,6 +13,8 @@ BEGIN
 END
 $$;
 
+GRANT USAGE ON SCHEMA public TO copilot_app_platform;
+
 REVOKE ALL PRIVILEGES ON TABLE public.tenants, public.subscriptions, public.users, public.memberships FROM copilot_app_api;
 GRANT SELECT ON TABLE public.tenants, public.subscriptions, public.users, public.memberships TO copilot_app_api;
 
