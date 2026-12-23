@@ -459,6 +459,21 @@ try {
   assert.equal(inventoryMovements.status,200);
   assert.equal(inventoryMovements.data.filter(x=>x.ingredient_id===ingredient.data.id).length,7,'ledger retains receipts, FEFO allocations and stock adjustments');
 
+  // Inventory tenant boundary: a valid owner session for this restaurant must
+  // never read another tenant's inventory endpoints.
+  const otherTenantBase='/v1/tenants/'+crossTenantId;
+  for (const endpoint of [
+    '/inventory/ingredients','/inventory/suppliers','/inventory/stock',
+    '/inventory/purchase-orders','/inventory/recipe-costs','/inventory/movements'
+  ]) {
+    const denied=await request(otherTenantBase+endpoint,'GET',undefined,ownerLogin.data.access_token);
+    assert.equal(denied.status,403,'owner session must not cross tenant boundary for '+endpoint);
+  }
+  const crossTenantIngredient=await request(otherTenantBase+'/inventory/ingredients','POST',{
+    name:'Must Not Leak Across Tenants',base_unit:'g'
+  },ownerLogin.data.access_token);
+  assert.equal(crossTenantIngredient.status,403,'owner must not create inventory data in another tenant');
+
 
   const updatedTenant = await request('/v1/owner/tenants/'+createdTenant.data.id,'PATCH',{
     status:'suspended',plan:'pro',subscription_status:'past_due'
