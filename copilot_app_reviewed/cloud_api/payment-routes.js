@@ -159,7 +159,7 @@ export function registerPaymentRoutes(app, deps) {
       if(!ref)throw err(404,'Refund not found');
       const order=(await c.query('SELECT id,status FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,ref.order_id])).rows[0];
       if(!order||!['paid','refunded'].includes(order.status))throw err(409,'Order is not refundable');
-      const payment=(await c.query('SELECT id,order_id,bill_id,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,ref.payment_id])).rows[0];
+      const payment=(await c.query('SELECT id,order_id,bill_id,method,amount_ks,status FROM payments WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,ref.payment_id])).rows[0];
       if(!payment||payment.order_id!==order.id||payment.status!=='confirmed')throw err(409,'Original payment is not confirmed');
       const refund=(await c.query('SELECT * FROM payment_refunds WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,refundId])).rows[0];
       if(!refund)throw err(404,'Refund not found');
@@ -167,9 +167,10 @@ export function registerPaymentRoutes(app, deps) {
       if(refund.status!=='pending')throw err(409,'Only pending refunds can be confirmed');
       const reserved=(await c.query("SELECT COALESCE(SUM(amount_ks),0)::bigint AS amount FROM payment_refunds WHERE tenant_id=$1 AND payment_id=$2 AND status IN ('pending','confirmed')",[req.tenantId,payment.id])).rows[0];
       if(Number(reserved.amount)>Number(payment.amount_ks))throw err(409,'Refund reservations exceed original payment');
-      const updated=(await c.query(`UPDATE payment_refunds SET status='confirmed',confirmed_by=$3,confirmed_at=now(),updated_at=now()
-        WHERE tenant_id=$1 AND id=$2 RETURNING id,payment_id,order_id,bill_id,amount_ks,status,reason,reference,confirmed_at`,
-        [req.tenantId,refundId,req.actor.id])).rows[0];
+      const shiftId=payment.method==='cash'?await requireOpenCashShiftId(c,req.tenantId,req.actor.id):null;
+      const updated=(await c.query(`UPDATE payment_refunds SET status='confirmed',confirmed_by=$3,confirmed_at=now(),updated_at=now(),shift_id=$4
+        WHERE tenant_id=$1 AND id=$2 RETURNING id,payment_id,order_id,bill_id,amount_ks,status,reason,reference,confirmed_at,shift_id`,
+        [req.tenantId,refundId,req.actor.id,shiftId])).rows[0];
       const totals=(await c.query(`SELECT
         COALESCE((SELECT SUM(amount_ks) FROM payments WHERE tenant_id=$1 AND order_id=$2 AND status='confirmed'),0)::bigint AS paid,
         COALESCE((SELECT SUM(amount_ks) FROM payment_refunds WHERE tenant_id=$1 AND order_id=$2 AND status='confirmed'),0)::bigint AS refunded`,[req.tenantId,refund.order_id])).rows[0];
