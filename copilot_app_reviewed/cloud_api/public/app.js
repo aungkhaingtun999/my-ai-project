@@ -32,8 +32,14 @@
     return {wrap,input};
   }
   async function loadTenants() {
-    $('dashboardMessage').textContent = 'Loading tenants…';
-    $('tenantList').replaceChildren();
+    const dashboardMessage = $('dashboardMessage');
+    const tenantList = $('tenantList');
+    if (dashboardMessage) dashboardMessage.textContent = 'Loading tenants…';
+    if (tenantList) tenantList.replaceChildren();
+    if (!dashboardMessage || !tenantList) {
+      if (dashboardMessage) dashboardMessage.textContent = 'Dashboard markup is incomplete. Please refresh this page.';
+      return;
+    }
     try {
       const rows = await api('/v1/owner/tenants');
       if (!rows.length) $('dashboardMessage').textContent = 'No tenants registered yet. Use the form above to register the first tenant.';
@@ -81,8 +87,18 @@
       if (!result.user || result.user.platform_admin !== true) throw new Error('This account is not a Platform Owner account. Use the restaurant sign-in instead.');
       token=result.access_token; sessionStorage.setItem(tokenKey,token);
       $('identity').textContent='Signed in as '+(result.user.name || result.user.email);
-      $('password').value=''; showDashboard(); await loadTenants();
-    } catch(error) { token=null; sessionStorage.removeItem(tokenKey); showLogin(error.message); }
+      $('password').value=''; showDashboard();
+      await loadTenants();
+    } catch(error) {
+      if (token) {
+        showDashboard();
+        const message=$('dashboardMessage');
+        if (message) message.textContent='Signed in, but dashboard loading failed: '+error.message;
+      } else {
+        sessionStorage.removeItem(tokenKey);
+        showLogin(error.message);
+      }
+    }
     finally { $('loginButton').disabled=false; }
   });
   $('createTenantForm').addEventListener('submit',async event=>{
