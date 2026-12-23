@@ -370,6 +370,27 @@ try {
   assert.equal(oilReceipt.status,201,JSON.stringify(oilReceipt.data));
   assert.equal(Number(oilReceipt.data.batch.received_quantity),0.5,'grams must convert to kg base unit');
   assert.equal(Number(oilReceipt.data.base_quantity),0.5);
+  const poIngredient=await request(ownerBase+'/inventory/ingredients','POST',{name:'CI PO Rice',base_unit:'kg'},ownerLogin.data.access_token);
+  assert.equal(poIngredient.status,201,JSON.stringify(poIngredient.data));
+  const purchaseOrder=await request(ownerBase+'/inventory/purchase-orders','POST',{
+    supplier_id:supplier.data.id,order_number:'CI-PO-'+randomUUID().slice(0,8),
+    lines:[{ingredient_id:poIngredient.data.id,quantity:10,unit_cost_ks:2500}]
+  },ownerLogin.data.access_token);
+  assert.equal(purchaseOrder.status,201,JSON.stringify(purchaseOrder.data));
+  const poLine=purchaseOrder.data;
+  const poList=await request(ownerBase+'/inventory/purchase-orders','GET',undefined,ownerLogin.data.access_token);
+  assert.equal(poList.status,200);
+  assert.ok(poList.data.some(x=>x.id===poLine.id),'purchase order must appear in tenant order list');
+  const poReceiveBody={idempotency_key:randomUUID(),receipts:[{line_id:(await request(ownerBase+'/inventory/purchase-orders','GET',undefined,ownerLogin.data.access_token)).data.find(x=>x.id===poLine.id).lines[0].id,quantity:4,batch_code:'CI-PO-RICE-LOT',expiry_date:'2099-06-01'}]};
+  const poReceived=await request(ownerBase+'/inventory/purchase-orders/'+poLine.id+'/receive','POST',poReceiveBody,ownerLogin.data.access_token);
+  assert.equal(poReceived.status,201,JSON.stringify(poReceived.data));
+  assert.equal(poReceived.data.status,'partially_received');
+  assert.equal(Number(poReceived.data.batches[0].remaining_quantity),4);
+  const duplicatePoReceive=await request(ownerBase+'/inventory/purchase-orders/'+poLine.id+'/receive','POST',poReceiveBody,ownerLogin.data.access_token);
+  assert.equal(duplicatePoReceive.status,200);
+  assert.equal(duplicatePoReceive.data.duplicate,true,'purchase order receipt must be idempotent');
+  const cashierPo=await request(base+'/inventory/purchase-orders','GET',undefined,cashierToken);
+  assert.equal(cashierPo.status,403,'cashier cannot administer purchase orders');
   const oldLotKey=randomUUID(),newLotKey=randomUUID();
   const oldLot = await request(ownerBase+'/inventory/receipts','POST',{
     idempotency_key:oldLotKey,ingredient_id:ingredient.data.id,supplier_id:supplier.data.id,batch_code:'CI-FLOUR-OLD',
