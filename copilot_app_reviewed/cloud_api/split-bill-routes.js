@@ -1,3 +1,4 @@
+import { requireOpenCashShiftId } from './cash-drawer-routes.js';
 // DineCloud split-bill ledger API. Original order items remain canonical.
 import { buildSplitBillPlan } from './public/split-bill-core.js';
 
