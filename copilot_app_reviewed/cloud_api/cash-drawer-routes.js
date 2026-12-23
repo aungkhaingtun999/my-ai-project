@@ -58,8 +58,10 @@ export function registerCashDrawerRoutes(app, deps) {
     const b=parse(z.object({idempotency_key:uuid,movement_type:z.enum(['cash_in','cash_out']),amount_ks:money.min(1),reason:z.string().trim().min(2).max(240)}).strict(),req.body);
     const result=await tx(req.tenantId,async c=>{
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':cash-movement:'+b.idempotency_key]);
-      const duplicate=(await c.query('SELECT id,shift_id,movement_type,amount_ks,reason FROM cash_drawer_movements WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key])).rows[0];
-      if(duplicate){if(duplicate.shift_id!==(await c.query("SELECT id FROM cash_drawer_shifts WHERE tenant_id=$1 AND cashier_id=$2 AND status='open'",[req.tenantId,req.actor.id])).rows[0]?.id)throw err(409,'Idempotency key already used');return {movement:duplicate,duplicate:true};}
+      const duplicate=(await c.query(`SELECT m.id,m.shift_id,m.movement_type,m.amount_ks,m.reason,s.cashier_id
+        FROM cash_drawer_movements m JOIN cash_drawer_shifts s ON s.tenant_id=m.tenant_id AND s.id=m.shift_id
+        WHERE m.tenant_id=$1 AND m.idempotency_key=$2`,[req.tenantId,b.idempotency_key])).rows[0];
+      if(duplicate){if(duplicate.cashier_id!==req.actor.id)throw err(409,'Idempotency key already used');return {movement:duplicate,duplicate:true};}
       const shift=(await c.query("SELECT id FROM cash_drawer_shifts WHERE tenant_id=$1 AND cashier_id=$2 AND status='open' FOR UPDATE",[req.tenantId,req.actor.id])).rows[0];
       if(!shift)throw err(409,'Open a cashier shift before recording cash movements');
       if(b.movement_type==='cash_out'){
