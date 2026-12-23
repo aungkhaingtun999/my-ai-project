@@ -157,6 +157,7 @@ try {
   assert.equal(ownerLogin.data.memberships[0].tenant_id,createdTenant.data.id);
   const ownerWorkspace = await request('/v1/tenants/'+createdTenant.data.id+'/categories','GET',undefined,ownerLogin.data.access_token);
   assert.equal(ownerWorkspace.status,200,JSON.stringify(ownerWorkspace.data));
+  const ownerBase = '/v1/tenants/' + createdTenant.data.id;
 
   // Staff provisioning is tenant-scoped and role-limited.
   const staffEmail = 'staff-' + ownerId + '@example.test';
@@ -197,7 +198,6 @@ try {
   assert.equal(ownerCrossTenant.status,403,'new Restaurant Owner must not access a different tenant');
 
   // Exercise the new tenant's basic restaurant setup and first cash checkout.
-  const ownerBase = '/v1/tenants/' + createdTenant.data.id;
   const ownerCategory = await request(ownerBase+'/categories','POST',{name:'CI Owner Category'},ownerLogin.data.access_token);
   assert.equal(ownerCategory.status,201,JSON.stringify(ownerCategory.data));
   const ownerMenu = await request(ownerBase+'/menu','POST',{name:'CI Owner Meal',category_id:ownerCategory.data.id,price_ks:2500},ownerLogin.data.access_token);
