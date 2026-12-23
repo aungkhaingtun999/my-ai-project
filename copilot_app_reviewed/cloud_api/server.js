@@ -202,6 +202,8 @@ app.post(base + '/orders/checkout', actor, tenantGuard, requireRoles('restaurant
       await client.query('INSERT INTO order_items(tenant_id,order_id,menu_item_id,name_snapshot,unit_price_ks,quantity) VALUES($1,$2,$3,$4,$5,$6)', [req.tenantId, order.id, item.id, item.name, item.price_ks, line.quantity]);
     }
     await client.query('INSERT INTO payments(tenant_id,order_id,method,amount_ks,received_ks) VALUES($1,$2,$3,$4,$5)', [req.tenantId, order.id, 'cash', total, body.received_ks]);
+    await client.query('UPDATE orders SET closed_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2', [req.tenantId, order.id]);
+    if (body.dining_table_id) await client.query("UPDATE dining_tables SET table_status='free' WHERE tenant_id=$1 AND id=$2", [req.tenantId, body.dining_table_id]);
     await client.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)', [req.tenantId, req.actor.id, 'order.cash_checkout', order.id, JSON.stringify({ total_ks: total })]);
     return { ...order, duplicate: false, change_ks: body.received_ks - total };
   });
