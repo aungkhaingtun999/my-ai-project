@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildSplitBillPlan, splitBillEqually } from '../public/split-bill-core.js';
+
+test('equal shares distribute indivisible MMK without losing value', () => {
+  assert.deepEqual(splitBillEqually(10001, 3), [3334, 3334, 3333]);
+  assert.equal(splitBillEqually(10001, 3).reduce((a,b)=>a+b,0), 10001);
+});
+test('item allocations preserve source quantities and reconcile discount exactly', () => {
+  const plan = buildSplitBillPlan(
+    [{id:'rice',quantity:2,unit_price_ks:6500},{id:'tea',quantity:1,unit_price_ks:2000}],
+    [{label:'Guest A',allocations:[{order_item_id:'rice',quantity:1}]},
+     {label:'Guest B',allocations:[{order_item_id:'rice',quantity:1},{order_item_id:'tea',quantity:1}]}],
+    1000
+  );
+  assert.deepEqual(plan.map(x=>x.subtotal_ks),[6500,8500]);
+  assert.equal(plan.reduce((s,x)=>s+x.discount_ks,0),1000);
+  assert.equal(plan.reduce((s,x)=>s+x.total_ks,0),14000);
+});
+test('rejects under-allocation and over-allocation', () => {
+  const item=[{id:'x',quantity:2,unit_price_ks:100}];
+  assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:0}]}]),/Invalid bill item/);
+  assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:2}]},{label:'B',allocations:[{order_item_id:'x',quantity:1}]}]),/exceed/);
+  assert.throws(()=>buildSplitBillPlan(item,[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:0}]}]),/Invalid bill item/);
+});
+test('rejects duplicate or missing source items and invalid bill count', () => {
+  assert.throws(()=>buildSplitBillPlan([{id:'x',quantity:1,unit_price_ks:100},{id:'x',quantity:1,unit_price_ks:100}],[{label:'A',allocations:[{order_item_id:'x',quantity:1}]},{label:'B',allocations:[{order_item_id:'x',quantity:1}]}]),/duplicate/);
+  assert.throws(()=>splitBillEqually(10,1),/2 to 100/);
+});
