@@ -89,6 +89,55 @@ export function registerCashDrawerRoutes(app, deps) {
     res.json(result);
   }));
 
+  // Closed-shift history is tenant-scoped; cashiers can see only their own shifts.
+  app.get(base+'/cash-drawer/shifts',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
+    const q=parse(z.object({
+      from:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional(),
+      to:z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional(),
+      cashier_id:uuid.optional(),
+      limit:z.coerce.number().int().min(1).max(100).default(50)
+    }).strict(),req.query);
+    if(q.from&&q.to&&q.from>q.to)throw err(422,'From date must not be after To date');
+    if(q.cashier_id&&!['restaurant_admin','manager'].includes(req.role))throw err(403,'Manager/admin access required for cashier filtering');
+    const rows=await tx(req.tenantId,async c=>(await c.query(`SELECT s.id,s.cashier_id,u.full_name AS cashier_name,s.opening_cash_ks,
+      s.expected_cash_ks,s.counted_cash_ks,s.variance_ks,s.opened_at,s.closed_at,s.close_note,
+      s.approval_status,s.approved_at,au.full_name AS approver_name
+      FROM cash_drawer_shifts s
+      JOIN users u ON u.id=s.cashier_id
+      LEFT JOIN users au ON au.id=s.approved_by
+      WHERE s.tenant_id=$1 AND s.status='closed'
+        AND ($2::date IS NULL OR s.closed_at >= $2::date)
+        AND ($3::date IS NULL OR s.closed_at < ($3::date + interval '1 day'))
+        AND ($4::uuid IS NULL OR s.cashier_id=$4)
+        AND ($5::boolean OR s.cashier_id=$6)
+      ORDER BY s.closed_at DESC,s.id DESC LIMIT $7`,
+      [req.tenantId,q.from||null,q.to||null,q.cashier_id||null,['restaurant_admin','manager'].includes(req.role),req.actor.id,q.limit])).rows);
+    res.json({shifts:rows,limit:q.limit});
+  }));
+
+  // Printable Z-Report: immutable closed-shift totals plus its cash movement ledger.
+  app.get(base+'/cash-drawer/shifts/:id/z-report',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
+    const id=parse(uuid,req.params.id);
+    const report=await tx(req.tenantId,async c=>{
+      const s=await snapshot(c,req.tenantId,id);
+      if(s.status!=='closed')throw err(409,'Z-Report is available only after shift closure');
+      if(s.cashier_id!==req.actor.id&&!['restaurant_admin','manager'].includes(req.role))throw err(403,'Shift report access denied');
+      const people=(await c.query(`SELECT cashier.full_name AS cashier_name,opener.full_name AS opened_by_name,
+        closer.full_name AS closed_by_name,approver.full_name AS approver_name
+        FROM cash_drawer_shifts s
+        JOIN users cashier ON cashier.id=s.cashier_id
+        JOIN users opener ON opener.id=s.opened_by
+        JOIN users closer ON closer.id=s.closed_by
+        LEFT JOIN users approver ON approver.id=s.approved_by
+        WHERE s.tenant_id=$1 AND s.id=$2`,[req.tenantId,id])).rows[0];
+      const movements=(await c.query(`SELECT m.id,m.movement_type,m.amount_ks,m.reason,m.created_at,u.full_name AS created_by_name
+        FROM cash_drawer_movements m JOIN users u ON u.id=m.created_by
+        WHERE m.tenant_id=$1 AND m.shift_id=$2 ORDER BY m.created_at,m.id`,[req.tenantId,id])).rows;
+      return {...s,...people,movements,report_type:'Z-REPORT'};
+    });
+    res.json(report);
+  }));
+
   app.get(base+'/cash-drawer/approvals/pending',actor,tenantGuard,managerRoles,asyncH(async(req,res)=>{
     const rows=await tx(req.tenantId,async c=>(await c.query(`SELECT s.id,s.cashier_id,u.full_name AS cashier_name,s.opening_cash_ks,s.expected_cash_ks,
       s.counted_cash_ks,s.variance_ks,s.closed_at,s.close_note
