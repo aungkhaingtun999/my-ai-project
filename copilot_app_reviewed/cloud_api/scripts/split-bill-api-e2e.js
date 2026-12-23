@@ -402,8 +402,8 @@ try {
     'failed FEFO consumption must not partially decrement any lot');
   const inventoryMovements=await request(ownerBase+'/inventory/movements','GET',undefined,ownerLogin.data.access_token);
   assert.equal(inventoryMovements.status,200);
-  assert.equal(inventoryMovements.data.filter(x=>x.ingredient_id===ingredient.data.id).length,3,
-    'inventory ledger must retain both receipts and the two-lot consumption');
+  assert.equal(inventoryMovements.data.filter(x=>x.ingredient_id===ingredient.data.id).length,4,
+    'inventory ledger must retain both receipts and both FEFO consumption allocations');
 
 
   const updatedTenant = await request('/v1/owner/tenants/'+createdTenant.data.id,'PATCH',{
