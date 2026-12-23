@@ -22,8 +22,6 @@ WHERE status IS NULL OR status='confirmed';
 
 ALTER TABLE payments ADD CONSTRAINT payments_status_check
   CHECK (status IN ('pending','confirmed','failed','void','refunded'));
-ALTER TABLE payments ADD CONSTRAINT payments_amount_positive_check
-  CHECK (amount_ks > 0);
 ALTER TABLE payments ADD CONSTRAINT payments_received_check
   CHECK ((method='cash' AND received_ks >= amount_ks) OR
          (method<>'cash' AND received_ks = amount_ks));
