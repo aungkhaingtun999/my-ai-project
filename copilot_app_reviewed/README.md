@@ -33,5 +33,8 @@ The database contains 11 public tables. Seven tenant-owned tables have both RLS 
 - Do not place database credentials or JWT secrets in GitHub, browser code, or screenshots.
 - LAN SQLite and Cloud API do not currently synchronize. Offline-first LAN transactions are not uploaded to Neon.
 - Maker–Checker is not integrated into the Cloud API; its migration must not be applied until the two-person workflow and separate approver identities are fully tested.
-- The current Cloud API uses email/password login. It does not yet implement the separate platform/tenant login experience, Sign-In ID-only authentication, refunds, mobile payments, or full inventory.
-- Do not use for live customer transactions until full API regression, cross-tenant isolation, TLS deployment, backup/restore, owner MFA, monitoring, and LAN/Cloud sync are implemented and tested.
+- The current Cloud API uses email/password login and keeps Platform Owner routes separate from tenant routes. Sign-In ID-only authentication is not implemented.
+- Cloud API features with PostgreSQL 17 HTTP E2E coverage include restaurant floor/table and order lifecycle, KDS ticket lifecycle, POS checkout, split bills, manual payment ledger (including manual KPay/Wave confirmation), partial/full refund ledger with idempotency and over-refund protection, cash drawer shifts, cash-in/out, Z-report, and manager variance approval. These are API-level capabilities; do not infer that every workflow has a finished production-grade browser UI.
+- KPay/Wave are manual confirmation methods only; no payment-provider API integration is implemented.
+- Full inventory/FEFO and LAN SQLite ↔ Cloud API synchronization remain unimplemented. Maker–Checker remains a separate extension, not integrated into Cloud API.
+- Do not use for live customer transactions until production-host deployment and TLS, production-grade backup/restore, owner MFA, monitoring/alerting, full cross-tenant isolation review, complete browser workflow validation, and LAN/Cloud synchronization are implemented and tested. CI E2E success is not production-readiness approval.
