@@ -18,6 +18,8 @@ CREATE TABLE inventory_purchase_order_lines (
  FOREIGN KEY(tenant_id,purchase_order_id) REFERENCES inventory_purchase_orders(tenant_id,id),
  FOREIGN KEY(tenant_id,ingredient_id) REFERENCES inventory_ingredients(tenant_id,id)
 );
+ALTER TABLE inventory_operations DROP CONSTRAINT inventory_operations_operation_type_check;
+ALTER TABLE inventory_operations ADD CONSTRAINT inventory_operations_operation_type_check CHECK(operation_type IN ('receipt','recipe.consume','stock.adjust','purchase.receive'));
 CREATE INDEX inventory_purchase_orders_status_idx ON inventory_purchase_orders(tenant_id,status,created_at DESC);
 ALTER TABLE inventory_purchase_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE inventory_purchase_orders FORCE ROW LEVEL SECURITY;
