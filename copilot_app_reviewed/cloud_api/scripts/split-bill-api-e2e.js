@@ -280,6 +280,20 @@ try {
   assert.equal(staffCrossTenant.status,403,'staff must not access a different tenant');
   const staffCannotList = await request(ownerBase+'/staff','GET',undefined,staffLogin.data.access_token);
   assert.equal(staffCannotList.status,403,'cashier cannot administer tenant staff');
+  const cashierCannotCreateStaff = await request(ownerBase+'/staff','POST',{
+    email:'forbidden-'+ownerId+'@example.test',full_name:'Forbidden Staff',password:'CI-only-forbidden-password',role:'waiter'
+  },staffLogin.data.access_token);
+  assert.equal(cashierCannotCreateStaff.status,403,'cashier cannot create tenant staff');
+  const cashierCannotChangeRole = await request(ownerBase+'/staff/'+createdStaff.data.id+'/role','PATCH',{role:'manager'},staffLogin.data.access_token);
+  assert.equal(cashierCannotChangeRole.status,403,'cashier cannot assign staff roles');
+  const cashierCannotDeactivate = await request(ownerBase+'/staff/'+createdStaff.data.id+'/deactivate','PATCH',{},staffLogin.data.access_token);
+  assert.equal(cashierCannotDeactivate.status,403,'cashier cannot deactivate tenant staff');
+  const cashierCannotReadStaffAudit = await request(ownerBase+'/staff/audit','GET',undefined,staffLogin.data.access_token);
+  assert.equal(cashierCannotReadStaffAudit.status,403,'cashier cannot read staff audit records');
+  const cashierCannotReadPaidOrders = await request(ownerBase+'/orders/paid','GET',undefined,staffLogin.data.access_token);
+  assert.equal(cashierCannotReadPaidOrders.status,403,'cashier cannot access manager-only paid order listing');
+  const cashierCannotConfirmPayment = await request(ownerBase+'/payments/'+randomUUID()+'/confirm','POST',{},staffLogin.data.access_token);
+  assert.equal(cashierCannotConfirmPayment.status,403,'cashier cannot confirm payments reserved for managers');
   const cannotEscalateRole = await request(ownerBase+'/staff/'+createdStaff.data.id+'/role','PATCH',{role:'restaurant_admin'},ownerLogin.data.access_token);
   assert.equal(cannotEscalateRole.status,422,'tenant owner cannot assign restaurant_admin to staff');
   const cannotTargetPlatformAdmin = await request(ownerBase+'/staff/'+ownerId+'/role','PATCH',{role:'manager'},ownerLogin.data.access_token);
