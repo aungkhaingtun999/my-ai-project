@@ -9,19 +9,19 @@ export function registerRestaurantCoreRoutes(app, deps) {
   const staffRoles = requireRoles('restaurant_admin', 'manager', 'cashier', 'waiter');
 
   app.get(base + '/floor-areas', actor, tenantGuard, asyncH(async (req,res) => {
-    const rows = await tx(req.tenantId, async c => (await c.query(
+    const rows = await tx(req.tenantId, req.actor.id, async c => (await c.query(
       'SELECT id,name,sort_order FROM floor_areas WHERE tenant_id=$1 ORDER BY sort_order,name',[req.tenantId])).rows);
     res.json(rows);
   }));
   app.post(base + '/floor-areas', actor, tenantGuard, requireRoles('restaurant_admin','manager'), asyncH(async (req,res) => {
     const b=parse(z.object({name:z.string().trim().min(1).max(80),sort_order:z.number().int().min(-10000).max(10000).default(0)}).strict(),req.body);
-    const row=await tx(req.tenantId,async c=>(await c.query(
+    const row=await tx(req.tenantId, req.actor.id, async c=>(await c.query(
       'INSERT INTO floor_areas(tenant_id,name,sort_order) VALUES($1,$2,$3) RETURNING id,name,sort_order',
       [req.tenantId,b.name,b.sort_order])).rows[0]);
     res.status(201).json(row);
   }));
   app.get(base + '/floor', actor, tenantGuard, asyncH(async (req,res) => {
-    const data=await tx(req.tenantId,async c=>{
+    const data=await tx(req.tenantId, req.actor.id, async c=>{
       const areas=(await c.query('SELECT id,name,sort_order FROM floor_areas WHERE tenant_id=$1 ORDER BY sort_order,name',[req.tenantId])).rows;
       const tables=(await c.query(`SELECT t.id,t.label,t.area_id,t.capacity,t.pos_x,t.pos_y,t.table_status,t.is_active,
         o.id AS active_order_id,o.order_number AS active_order_number,o.status AS active_order_status,o.total_ks AS active_order_total
@@ -34,7 +34,7 @@ export function registerRestaurantCoreRoutes(app, deps) {
   app.patch(base + '/tables/:id/layout', actor, tenantGuard, requireRoles('restaurant_admin','manager'), asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id);
     const b=parse(z.object({area_id:uuid.nullable().optional(),capacity:z.number().int().min(1).max(100).optional(),pos_x:z.number().min(0).max(10000).optional(),pos_y:z.number().min(0).max(10000).optional(),table_status:z.enum(['free','occupied','reserved','cleaning']).optional(),is_active:z.boolean().optional()}).strict().refine(x=>Object.keys(x).length>0),req.body);
-    const row=await tx(req.tenantId,async c=>(await c.query(`UPDATE dining_tables SET
+    const row=await tx(req.tenantId, req.actor.id, async c=>(await c.query(`UPDATE dining_tables SET
       area_id=CASE WHEN $3::boolean THEN $4::uuid ELSE area_id END,
       capacity=COALESCE($5,capacity),pos_x=COALESCE($6,pos_x),pos_y=COALESCE($7,pos_y),
       table_status=COALESCE($8,table_status),is_active=COALESCE($9,is_active)
@@ -61,7 +61,7 @@ export function registerRestaurantCoreRoutes(app, deps) {
     return {subtotal_ks:subtotal,discount_ks:discount,total_ks:total};
   }
   app.get(base + '/orders/open',actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
-    const rows=await tx(req.tenantId,async c=>(await c.query(`SELECT o.id,o.order_number,o.order_type,o.dining_table_id,t.label AS table_label,o.waiter_id,o.status,o.notes,o.subtotal_ks,o.discount_ks,o.total_ks,o.created_at,o.updated_at,
+    const rows=await tx(req.tenantId, req.actor.id, async c=>(await c.query(`SELECT o.id,o.order_number,o.order_type,o.dining_table_id,t.label AS table_label,o.waiter_id,o.status,o.notes,o.subtotal_ks,o.discount_ks,o.total_ks,o.created_at,o.updated_at,
       COALESCE(json_agg(json_build_object('menu_item_id',i.menu_item_id,'name',i.name_snapshot,'unit_price_ks',i.unit_price_ks,'quantity',i.quantity)) FILTER(WHERE i.id IS NOT NULL),'[]') AS items
       FROM orders o LEFT JOIN dining_tables t ON t.tenant_id=o.tenant_id AND t.id=o.dining_table_id
       LEFT JOIN order_items i ON i.tenant_id=o.tenant_id AND i.order_id=o.id
@@ -70,7 +70,7 @@ export function registerRestaurantCoreRoutes(app, deps) {
   }));
   app.post(base + '/orders/open',actor,tenantGuard,requireRoles('restaurant_admin','manager','cashier','waiter'),asyncH(async(req,res)=>{
     const b=parse(z.object({idempotency_key:uuid,order_type:z.enum(['dine_in','takeaway']),dining_table_id:uuid.nullable().default(null),waiter_id:uuid.nullable().default(null),notes:z.string().max(1000).default(''),discount_ks:money.default(0),items:lineSchema}).strict().refine(x=>(x.order_type==='dine_in')===!!x.dining_table_id,{message:'Dine-in requires a table; takeaway must not have one'}),req.body);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':'+b.idempotency_key]);
       const old=await c.query('SELECT id,order_number,status,total_ks FROM orders WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key]);
       if(old.rowCount)return {...old.rows[0],duplicate:true};
@@ -89,7 +89,7 @@ export function registerRestaurantCoreRoutes(app, deps) {
   app.patch(base + '/orders/:id/open',actor,tenantGuard,requireRoles('restaurant_admin','manager','cashier','waiter'),asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id);
     const b=parse(z.object({items:lineSchema.optional(),discount_ks:money.optional(),notes:z.string().max(1000).optional(),waiter_id:uuid.nullable().optional()}).strict().refine(x=>Object.keys(x).length>0),req.body);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       const o=(await c.query("SELECT * FROM orders WHERE tenant_id=$1 AND id=$2 AND status IN ('open','held') FOR UPDATE",[req.tenantId,id])).rows[0];if(!o)throw err(404,'Open order not found');
       let totals={subtotal_ks:Number(o.subtotal_ks),discount_ks:Number(o.discount_ks),total_ks:Number(o.total_ks)};
       if(b.items){
@@ -105,7 +105,7 @@ export function registerRestaurantCoreRoutes(app, deps) {
     });res.json(result);
   }));
   for(const [action,next] of [['hold','held'],['resume','open']])app.post(base+'/orders/:id/'+action,actor,tenantGuard,staffRoles,asyncH(async(req,res)=>{
-    const id=parse(uuid,req.params.id);const row=await tx(req.tenantId,async c=>{
+    const id=parse(uuid,req.params.id);const row=await tx(req.tenantId, req.actor.id, async c=>{
       const r=(await c.query("UPDATE orders SET status=$3,updated_at=now() WHERE tenant_id=$1 AND id=$2 AND status=$4 RETURNING id,order_number,status,dining_table_id,total_ks",[req.tenantId,id,next,action==='hold'?'open':'held'])).rows[0];
       if(!r)throw err(409,'Order cannot change to '+next);
       await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,entity_id,details) VALUES($1,$2,$3,$4,$5)',[req.tenantId,req.actor.id,'order.'+action,id,'{}']);
@@ -114,7 +114,7 @@ export function registerRestaurantCoreRoutes(app, deps) {
   }));
   app.post(base+'/orders/:id/checkout',actor,tenantGuard,requireRoles('restaurant_admin','manager','cashier'),asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id),b=parse(z.object({received_ks:money}).strict(),req.body);
-    const result=await tx(req.tenantId,async c=>{
+    const result=await tx(req.tenantId, req.actor.id, async c=>{
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':checkout:'+id]);
       const order=(await c.query('SELECT id,order_number,status,total_ks,dining_table_id FROM orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[req.tenantId,id])).rows[0];
       if(!order)throw err(404,'Order not found');
@@ -136,7 +136,7 @@ export function registerRestaurantCoreRoutes(app, deps) {
   }));
   app.post(base+'/orders/:id/transfer-table',actor,tenantGuard,requireRoles('restaurant_admin','manager','cashier','waiter'),asyncH(async(req,res)=>{
     const id=parse(uuid,req.params.id),b=parse(z.object({dining_table_id:uuid}).strict(),req.body);
-    const row=await tx(req.tenantId,async c=>{
+    const row=await tx(req.tenantId, req.actor.id, async c=>{
       const order=(await c.query("SELECT dining_table_id FROM orders WHERE tenant_id=$1 AND id=$2 AND status IN ('open','held') FOR UPDATE",[req.tenantId,id])).rows[0];if(!order)throw err(404,'Open order not found');
       const table=(await c.query('SELECT id FROM dining_tables WHERE tenant_id=$1 AND id=$2 AND is_active=true FOR UPDATE',[req.tenantId,b.dining_table_id])).rows[0];if(!table)throw err(422,'Invalid target table');
       const conflict=await c.query("SELECT 1 FROM orders WHERE tenant_id=$1 AND dining_table_id=$2 AND id<>$3 AND status IN ('open','held')",[req.tenantId,b.dining_table_id,id]);if(conflict.rowCount)throw err(409,'Target table already has an open order');
