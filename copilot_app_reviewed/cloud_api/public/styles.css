@@ -15,3 +15,5 @@
     th{color:#63718a;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
     .pill{display:inline-block;padding:4px 8px;border-radius:999px;background:#edf2ff;color:#2547a5;font-size:12px}
     footer{color:#7b8799;font-size:12px;margin-top:18px;text-align:center}
+
+.table-scroll{overflow-x:auto}
