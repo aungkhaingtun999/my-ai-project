@@ -12,7 +12,7 @@ import { registerRestaurantCoreRoutes } from './restaurant-core-routes.js';
 import { registerKitchenRoutes } from './kitchen-routes.js';
 import { registerPaymentRoutes } from './payment-routes.js';
 import { registerSplitBillRoutes } from './split-bill-routes.js';
-import { registerCashDrawerRoutes } from './cash-drawer-routes.js';
+import { registerCashDrawerRoutes, requireOpenCashShiftId } from './cash-drawer-routes.js';
 
 if (!process.env.DATABASE_URL || !process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
   throw new Error('DATABASE_URL and a random JWT_SECRET of at least 32 characters are required');
@@ -201,6 +201,7 @@ app.post(base + '/orders/checkout', actor, tenantGuard, requireRoles('restaurant
     for (const line of body.items) subtotal += Number(index.get(line.menu_item_id).price_ks) * line.quantity;
     if (!Number.isSafeInteger(subtotal) || body.discount_ks > subtotal || body.received_ks < subtotal - body.discount_ks) throw err(422, 'Invalid totals or cash received');
     const total = subtotal - body.discount_ks;
+    const shiftId = await requireOpenCashShiftId(client, req.tenantId, req.actor.id);
     const order = (await client.query(
       'INSERT INTO orders(tenant_id,idempotency_key,created_by,dining_table_id,order_type,subtotal_ks,discount_ks,total_ks) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,order_number,total_ks,status',
       [req.tenantId, body.idempotency_key, req.actor.id, body.dining_table_id, body.order_type, subtotal, body.discount_ks, total]
