@@ -44,6 +44,12 @@ const signTenantContext = (tenantId, actorId) => {
   const signature = createHmac('sha256', tenantContextSecret).update(payload).digest('hex');
   return payload + '.' + signature;
 };
+const signIdentityAssertion = actorId => {
+  const expiresAt = Math.floor(Date.now() / 1000) + 60;
+  const payload = actorId + '.' + expiresAt;
+  const signature = createHmac('sha256', tenantContextSecret).update(payload).digest('hex');
+  return payload + '.' + signature;
+};
 const app = express();
 app.disable('x-powered-by');
 app.use(helmet());
@@ -90,7 +96,7 @@ async function actor(req, res, next) {
     let claims;
     try { claims = jwt.verify(raw.slice(7), process.env.JWT_SECRET, { algorithms: ['HS256'], issuer: process.env.JWT_ISSUER || 'dinecloud-api' }); }
     catch { throw err(401, 'Invalid token'); }
-    const result = await pool.query('SELECT * FROM public.dinecloud_actor_profile($1)', [claims.sub]);
+    const result = await pool.query('SELECT * FROM public.dinecloud_actor_profile($1)', [signIdentityAssertion(claims.sub)]);
     if (!result.rowCount || result.rows[0].disabled) throw err(401, 'Account unavailable');
     req.actor = result.rows[0];
     next();
@@ -100,7 +106,7 @@ const owner = (req, res, next) => req.actor?.platform_admin ? next() : next(err(
 async function tenantGuard(req, res, next) {
   try {
     const { tenantId } = parse(tpath, req.params);
-    const result = await pool.query('SELECT * FROM public.dinecloud_tenant_access($1,$2)', [tenantId, req.actor.id]);
+    const result = await pool.query('SELECT * FROM public.dinecloud_tenant_access($1,$2,$3)', [tenantId, req.actor.id, signTenantContext(tenantId, req.actor.id)]);
     if (!result.rowCount) throw err(403, 'No tenant membership');
     const membership = result.rows[0];
     if (membership.status !== 'active' || !['active', 'trialing'].includes(membership.subscription_status) || new Date(membership.current_period_end) <= new Date()) {
@@ -129,12 +135,12 @@ app.post('/v1/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, stan
   const result = await pool.query('SELECT * FROM public.dinecloud_auth_lookup($1)', [body.email]);
   if (!result.rowCount || result.rows[0].disabled || !(await argon2.verify(result.rows[0].password_hash, body.password))) throw err(401, 'Invalid credentials');
   const user = result.rows[0];
-  const memberships = await pool.query('SELECT * FROM public.dinecloud_auth_memberships($1)', [user.id]);
+  const memberships = await pool.query('SELECT * FROM public.dinecloud_auth_memberships($1)', [signIdentityAssertion(user.id)]);
   const token = jwt.sign({}, process.env.JWT_SECRET, { algorithm: 'HS256', issuer: process.env.JWT_ISSUER || 'dinecloud-api', subject: user.id, expiresIn: '30m' });
   res.json({ access_token: token, token_type: 'Bearer', expires_in: 1800, user: { id: user.id, email: user.email, name: user.full_name, platform_admin: user.platform_admin }, memberships: memberships.rows });
 }));
 app.get('/v1/me', actor, asyncH(async (req, res) => {
-  const memberships = await pool.query('SELECT * FROM public.dinecloud_auth_memberships($1)', [req.actor.id]);
+  const memberships = await pool.query('SELECT * FROM public.dinecloud_auth_memberships($1)', [signIdentityAssertion(req.actor.id)]);
   res.json({ user: req.actor, memberships: memberships.rows });
 }));
 app.get('/v1/owner/tenants', actor, owner, asyncH(async (_req, res) => {
