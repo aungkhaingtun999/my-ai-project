@@ -37,3 +37,26 @@ test('discount apportionment remains exact when multiplication exceeds Number sa
   assert.deepEqual(plan.map(x=>x.discount_ks),[500000000,500000000]);
   assert.equal(plan.reduce((s,x)=>s+x.total_ks,0),1000000000);
 });
+
+test('zero-priced items can be allocated without creating a negative or fractional bill', () => {
+  const plan=buildSplitBillPlan(
+    [{id:'free-item',quantity:1,unit_price_ks:0},{id:'paid-item',quantity:1,unit_price_ks:1200}],
+    [{label:'Guest A',allocations:[{order_item_id:'free-item',quantity:1}]},
+     {label:'Guest B',allocations:[{order_item_id:'paid-item',quantity:1}]}],
+    0
+  );
+  assert.deepEqual(plan.map(x=>x.total_ks),[0,1200]);
+  assert.equal(plan.reduce((sum,bill)=>sum+bill.total_ks,0),1200);
+});
+
+test('full discount may produce zero-value bills while preserving exact reconciliation', () => {
+  const plan=buildSplitBillPlan(
+    [{id:'a',quantity:1,unit_price_ks:700},{id:'b',quantity:1,unit_price_ks:300}],
+    [{label:'Guest A',allocations:[{order_item_id:'a',quantity:1}]},
+     {label:'Guest B',allocations:[{order_item_id:'b',quantity:1}]}],
+    1000
+  );
+  assert.deepEqual(plan.map(x=>x.total_ks),[0,0]);
+  assert.deepEqual(plan.map(x=>x.discount_ks),[700,300]);
+  assert.equal(plan.reduce((sum,bill)=>sum+bill.total_ks,0),0);
+});
