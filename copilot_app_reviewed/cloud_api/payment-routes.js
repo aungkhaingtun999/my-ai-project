@@ -7,7 +7,9 @@ export function registerPaymentRoutes(app, deps) {
   async function paymentSnapshot(c, tenantId, orderId) {
     const result = await c.query(`SELECT o.id,o.order_number,o.status,o.total_ks,
       COALESCE(SUM(p.amount_ks) FILTER (WHERE p.status='confirmed'),0)::bigint AS paid_ks,
-      GREATEST(o.total_ks-COALESCE(SUM(p.amount_ks) FILTER (WHERE p.status='confirmed'),0),0)::bigint AS due_ks
+      COALESCE(SUM(p.amount_ks) FILTER (WHERE p.status='pending'),0)::bigint AS pending_ks,
+      GREATEST(o.total_ks-COALESCE(SUM(p.amount_ks) FILTER (WHERE p.status='confirmed'),0),0)::bigint AS due_ks,
+      GREATEST(o.total_ks-COALESCE(SUM(p.amount_ks) FILTER (WHERE p.status IN ('confirmed','pending')),0),0)::bigint AS available_ks
       FROM orders o LEFT JOIN payments p ON p.tenant_id=o.tenant_id AND p.order_id=o.id
       WHERE o.tenant_id=$1 AND o.id=$2
       GROUP BY o.tenant_id,o.id`,[tenantId,orderId]);
@@ -38,14 +40,14 @@ export function registerPaymentRoutes(app, deps) {
     }),req.body);
     const result=await tx(req.tenantId,async c=>{
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':payment:'+b.idempotency_key]);
-      const duplicate=await c.query('SELECT id,method,amount_ks,received_ks,status,reference FROM payments WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key]);
-      if(duplicate.rowCount)return {payment:duplicate.rows[0],duplicate:true,order:await paymentSnapshot(c,req.tenantId,id)};
+      const duplicate=await c.query('SELECT id,order_id,method,amount_ks,received_ks,status,reference FROM payments WHERE tenant_id=$1 AND idempotency_key=$2',[req.tenantId,b.idempotency_key]);
+      if(duplicate.rowCount){if(duplicate.rows[0].order_id!==id)throw err(409,'Idempotency key already used for another order');return {payment:duplicate.rows[0],duplicate:true,order:await paymentSnapshot(c,req.tenantId,id)};}
       const order=(await c.query(`SELECT id,total_ks,status,dining_table_id FROM orders
         WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,[req.tenantId,id])).rows[0];
       if(!order)throw err(404,'Order not found');
       if(!['open','held'].includes(order.status))throw err(409,'Only open or held orders can receive payments');
       const snap=await paymentSnapshot(c,req.tenantId,id);
-      if(b.amount_ks>Number(snap.due_ks))throw err(422,'Payment exceeds remaining balance');
+      if(b.amount_ks>Number(snap.available_ks))throw err(422,'Payment exceeds the unreserved remaining balance');
       const status=b.method==='cash'?'confirmed':'pending';
       const payment=(await c.query(`INSERT INTO payments
         (tenant_id,order_id,method,amount_ks,received_ks,status,idempotency_key,reference,confirmed_by,confirmed_at)
