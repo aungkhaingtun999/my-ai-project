@@ -25,3 +25,23 @@ footer{color:#7b8799;font-size:12px;margin-top:18px;text-align:center}
 .pos-cart-info{display:grid;gap:5px;min-width:0}.pos-cart-info span{font-size:13px;color:#65728a}.pos-quantity{grid-column:1/-1;display:flex;align-items:center;gap:12px}.pos-quantity button{min-width:48px;min-height:44px}.pos-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px}
 .pos-summary{display:grid;gap:12px;margin-top:18px}.pos-total-row{display:flex;justify-content:space-between;gap:12px;align-items:center}.pos-grand-total{font-size:20px;border-top:1px solid #e2e7ef;padding-top:12px}
 @media(max-width:600px){.pos-menu-grid,.pos-form-grid{grid-template-columns:1fr}.pos-app{width:100%}.pos-cart-line{gap:8px}.pos-summary{padding:16px}}
+
+
+/* DineCloud workspace presentation overrides; retain base POS and auth styles */
+body:has(#portalPanel){display:block;place-items:initial;padding:28px 24px 48px;background:linear-gradient(180deg,#eef2ff 0,#f6f8fc 260px,#f6f8fc 100%)}
+body:has(#portalPanel) main{width:min(100%,1440px);margin:0 auto}
+body:has(#portalPanel) .panel{padding:clamp(22px,3vw,36px);border-radius:20px;box-shadow:0 18px 55px #1b2c4a12}
+body:has(#portalPanel) .tenant-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}
+body:has(#portalPanel) .tenant-fields{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:16px}
+body:has(#portalPanel) .tenant-fields .tenant-card{padding:20px;background:linear-gradient(145deg,#fff,#f8faff);box-shadow:0 3px 12px #17203308}
+body:has(#portalPanel) .tenant-fields h2{font-size:30px;margin-top:8px;color:#172b56}
+body:has(#portalPanel) .tenant-card{min-width:0;background:#fff;border:1px solid #e2e7ef;border-radius:14px;padding:18px;box-shadow:0 3px 12px #17203308}
+body:has(#portalPanel) .section-heading{scroll-margin-top:88px}
+body:has(#portalPanel) .workspace-nav{position:sticky;top:0;z-index:10;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:20px -8px 10px;padding:12px 8px;background:#ffffffed;border-top:1px solid #eef1f6;border-bottom:1px solid #e5eaf2;backdrop-filter:blur(12px)}
+body:has(#portalPanel) .workspace-nav a{display:inline-flex;align-items:center;min-height:38px;padding:8px 12px;border-radius:9px;background:#f1f4fa;color:#34435d;font-size:13px}
+body:has(#portalPanel) .workspace-nav a:hover{background:#e7edff;color:#2147bd;text-decoration:none}
+body:has(#portalPanel) .primary-link{display:inline-flex;align-items:center;min-height:42px;padding:10px 16px;border-radius:10px;background:#244bd6;color:#fff}
+body:has(#portalPanel) .primary-link:hover{color:#fff;text-decoration:none;filter:brightness(1.06)}
+body:has(#portalPanel) #inventoryManager,body:has(#portalPanel) #staffManager,body:has(#portalPanel) #menuManager,body:has(#portalPanel) #tableManager{scroll-margin-top:88px}
+@media(max-width:900px){body:has(#portalPanel) .tenant-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){body:has(#portalPanel){padding:14px 12px 32px}body:has(#portalPanel) main{width:100%}body:has(#portalPanel) .tenant-fields{grid-template-columns:1fr}body:has(#portalPanel) .panel{padding:18px;border-radius:15px}body:has(#portalPanel) .workspace-nav{position:relative;top:auto;margin-left:-4px;margin-right:-4px}body:has(#portalPanel) .tenant-list{grid-template-columns:1fr}}
