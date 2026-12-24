@@ -386,6 +386,35 @@ try {
   assert.equal(poReceived.status,201,JSON.stringify(poReceived.data));
   assert.equal(poReceived.data.status,'partially_received');
   assert.equal(Number(poReceived.data.batches[0].remaining_quantity),4);
+  // PO UOM conversion: ordered 10 kg, received as 5,000 g => 5 kg base quantity.
+  const riceLineId=poReceiveBody.receipts[0].line_id;
+  const convertedReceiptKey=randomUUID();
+  const convertedReceiptBody={idempotency_key:convertedReceiptKey,receipts:[{
+    line_id:riceLineId,quantity:5000,input_unit:'g',batch_code:'CI-PO-RICE-GRAMS',expiry_date:'2099-06-02'
+  }]};
+  const convertedReceipt=await request(ownerBase+'/inventory/purchase-orders/'+poLine.id+'/receive','POST',convertedReceiptBody,ownerLogin.data.access_token);
+  assert.equal(convertedReceipt.status,201,JSON.stringify(convertedReceipt.data));
+  assert.equal(convertedReceipt.data.status,'partially_received');
+  assert.equal(Number(convertedReceipt.data.batches[0].input_quantity),5000);
+  assert.equal(convertedReceipt.data.batches[0].input_unit,'g');
+  assert.equal(Number(convertedReceipt.data.batches[0].base_quantity),5);
+  assert.equal(convertedReceipt.data.batches[0].base_unit,'kg');
+  assert.equal(Number(convertedReceipt.data.batches[0].received_quantity),5,'batch stock must be recorded in ingredient base unit');
+  const convertedReceiptReplay=await request(ownerBase+'/inventory/purchase-orders/'+poLine.id+'/receive','POST',convertedReceiptBody,ownerLogin.data.access_token);
+  assert.equal(convertedReceiptReplay.status,200);
+  assert.equal(convertedReceiptReplay.data.duplicate,true);
+  const changedUnitReplay=await request(ownerBase+'/inventory/purchase-orders/'+poLine.id+'/receive','POST',{
+    ...convertedReceiptBody,receipts:[{...convertedReceiptBody.receipts[0],input_unit:'kg'}]
+  },ownerLogin.data.access_token);
+  assert.equal(changedUnitReplay.status,409,'idempotency fingerprint must include input unit');
+  const overReceive=await request(ownerBase+'/inventory/purchase-orders/'+poLine.id+'/receive','POST',{
+    idempotency_key:randomUUID(),receipts:[{line_id:riceLineId,quantity:1000,input_unit:'g',batch_code:'CI-PO-RICE-OVER',expiry_date:'2099-06-03'}]
+  },ownerLogin.data.access_token);
+  assert.equal(overReceive.status,409,'over-receive must be checked after conversion into base unit');
+  const incompatibleReceipt=await request(ownerBase+'/inventory/purchase-orders/'+poLine.id+'/receive','POST',{
+    idempotency_key:randomUUID(),receipts:[{line_id:riceLineId,quantity:1,input_unit:'ml',batch_code:'CI-PO-RICE-WRONG-UNIT'}]
+  },ownerLogin.data.access_token);
+  assert.equal(incompatibleReceipt.status,422,'incompatible UOM must be rejected');
   const duplicatePoReceive=await request(ownerBase+'/inventory/purchase-orders/'+poLine.id+'/receive','POST',poReceiveBody,ownerLogin.data.access_token);
   assert.equal(duplicatePoReceive.status,200);
   assert.equal(duplicatePoReceive.data.duplicate,true,'purchase order receipt must be idempotent');
