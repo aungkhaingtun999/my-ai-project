@@ -408,7 +408,7 @@ try {
   },ownerLogin.data.access_token);
   assert.equal(changedUnitReplay.status,409,'idempotency fingerprint must include input unit');
   const overReceive=await request(ownerBase+'/inventory/purchase-orders/'+poLine.id+'/receive','POST',{
-    idempotency_key:randomUUID(),receipts:[{line_id:riceLineId,quantity:1000,input_unit:'g',batch_code:'CI-PO-RICE-OVER',expiry_date:'2099-06-03'}]
+    idempotency_key:randomUUID(),receipts:[{line_id:riceLineId,quantity:2000,input_unit:'g',batch_code:'CI-PO-RICE-OVER',expiry_date:'2099-06-03'}]
   },ownerLogin.data.access_token);
   assert.equal(overReceive.status,409,'over-receive must be checked after conversion into base unit');
   const incompatibleReceipt=await request(ownerBase+'/inventory/purchase-orders/'+poLine.id+'/receive','POST',{
