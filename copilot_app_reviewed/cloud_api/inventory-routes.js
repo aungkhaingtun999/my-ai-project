@@ -49,7 +49,7 @@ export function registerInventoryRoutes(app,deps){
  }));
  app.post(base+'/inventory/purchase-orders/:id/receive',actor,tenantGuard,managers,asyncH(async(req,res)=>{
   const purchaseOrderId=parse(uuid,req.params.id);
-  const b=parse(z.object({idempotency_key:uuid,receipts:z.array(z.object({line_id:uuid,quantity:qty,batch_code:z.string().trim().min(1).max(100),expiry_date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>{const d=new Date(v+'T00:00:00.000Z');return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===v;}).nullable().default(null)}).strict()).min(1).max(100)}).strict(),req.body);
+  const b=parse(z.object({idempotency_key:uuid,receipts:z.array(z.object({line_id:uuid,quantity:qty,input_unit:z.enum(['g','kg','ml','l','pcs']).optional(),batch_code:z.string().trim().min(1).max(100),expiry_date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>{const d=new Date(v+'T00:00:00.000Z');return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===v;}).nullable().default(null)}).strict()).min(1).max(100)}).strict(),req.body);
   const fingerprint=hash({operation:'purchase.receive',purchaseOrderId,...b});
   const result=await tx(req.tenantId,req.actor.id,async c=>{
    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.tenantId+':inventory:'+b.idempotency_key]);
@@ -61,11 +61,13 @@ export function registerInventoryRoutes(app,deps){
    for(const item of b.receipts){
     const line=(await c.query('SELECT l.id,l.ingredient_id,l.ordered_quantity,l.received_quantity,l.unit_cost_ks,i.base_unit FROM inventory_purchase_order_lines l JOIN inventory_ingredients i ON i.tenant_id=l.tenant_id AND i.id=l.ingredient_id WHERE l.tenant_id=$1 AND l.purchase_order_id=$2 AND l.id=$3 FOR UPDATE OF l',[req.tenantId,purchaseOrderId,item.line_id])).rows[0];
     if(!line)throw err(404,'Purchase order line not found');
-    if(Number(line.received_quantity)+item.quantity>Number(line.ordered_quantity)+0.000001)throw err(409,'Receipt exceeds outstanding purchase quantity');
-    const batch=(await c.query('INSERT INTO inventory_batches(tenant_id,ingredient_id,supplier_id,batch_code,expiry_date,received_quantity,remaining_quantity,unit_cost_ks,created_by) VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8) RETURNING id,ingredient_id,batch_code,received_quantity,remaining_quantity,unit_cost_ks,expiry_date',[req.tenantId,line.ingredient_id,po.supplier_id,item.batch_code,item.expiry_date,item.quantity,line.unit_cost_ks,req.actor.id])).rows[0];
-    await c.query("INSERT INTO inventory_movements(tenant_id,ingredient_id,batch_id,movement_type,quantity_delta,idempotency_key,actor_id) VALUES($1,$2,$3,'receipt',$4,$5,$6)",[req.tenantId,line.ingredient_id,batch.id,item.quantity,b.idempotency_key,req.actor.id]);
-    await c.query('UPDATE inventory_purchase_order_lines SET received_quantity=received_quantity+$4 WHERE tenant_id=$1 AND purchase_order_id=$2 AND id=$3',[req.tenantId,purchaseOrderId,line.id,item.quantity]);
-    batches.push(batch);
+    const inputUnit=item.input_unit||line.base_unit;
+     const baseQuantity=toBase(item.quantity,inputUnit,line.base_unit);
+     if(Number(line.received_quantity)+baseQuantity>Number(line.ordered_quantity)+0.000001)throw err(409,'Receipt exceeds outstanding purchase quantity');
+    const batch=(await c.query('INSERT INTO inventory_batches(tenant_id,ingredient_id,supplier_id,batch_code,expiry_date,received_quantity,remaining_quantity,unit_cost_ks,created_by) VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8) RETURNING id,ingredient_id,batch_code,received_quantity,remaining_quantity,unit_cost_ks,expiry_date',[req.tenantId,line.ingredient_id,po.supplier_id,item.batch_code,item.expiry_date,baseQuantity,line.unit_cost_ks,req.actor.id])).rows[0];
+    await c.query("INSERT INTO inventory_movements(tenant_id,ingredient_id,batch_id,movement_type,quantity_delta,idempotency_key,actor_id) VALUES($1,$2,$3,'receipt',$4,$5,$6)",[req.tenantId,line.ingredient_id,batch.id,baseQuantity,b.idempotency_key,req.actor.id]);
+    await c.query('UPDATE inventory_purchase_order_lines SET received_quantity=received_quantity+$4 WHERE tenant_id=$1 AND purchase_order_id=$2 AND id=$3',[req.tenantId,purchaseOrderId,line.id,baseQuantity]);
+    batches.push({...batch,input_quantity:item.quantity,input_unit:inputUnit,base_quantity:baseQuantity,base_unit:line.base_unit});
    }
    const state=(await c.query("SELECT bool_and(received_quantity>=ordered_quantity) AS complete,bool_or(received_quantity>0) AS partial FROM inventory_purchase_order_lines WHERE tenant_id=$1 AND purchase_order_id=$2",[req.tenantId,purchaseOrderId])).rows[0];
    const status=state.complete?'received':state.partial?'partially_received':'ordered';
