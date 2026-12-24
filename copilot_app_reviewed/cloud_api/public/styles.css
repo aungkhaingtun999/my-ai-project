@@ -1,52 +1,22 @@
-:root{color-scheme:light;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;background:#f4f6fb;color:#172033;font-synthesis:none;text-rendering:optimizeLegibility}
-*{box-sizing:border-box}
-html{scroll-behavior:smooth;scroll-padding-top:100px}
-body{margin:0;min-height:100vh;padding:28px 24px 48px;display:block;background:linear-gradient(180deg,#eef2ff 0,#f6f8fc 260px,#f6f8fc 100%)}
-main{width:min(100%,900px);margin:0 auto}
-body:has(#portalPanel) main{width:min(100%,1440px)}
-.brand{font-size:12px;font-weight:850;letter-spacing:.18em;color:#53627a;margin:0 0 14px}
-h1{font-size:clamp(26px,3vw,36px);letter-spacing:-.035em;margin:0 0 8px}
-h2{font-size:20px;letter-spacing:-.02em;margin:0 0 6px}
-h3{font-size:17px;margin:0 0 12px}
-h4{font-size:15px;margin:0}
-.sub{color:#65728a;margin:0 0 22px;line-height:1.55}
-.panel{background:#fff;border:1px solid #e2e7ef;border-radius:20px;padding:clamp(22px,3vw,36px);box-shadow:0 18px 55px #1b2c4a12}
-label{display:block;font-size:13px;font-weight:700;color:#35435a;margin:14px 0 7px}
-input,select{width:100%;min-width:0;min-height:44px;padding:11px 13px;border:1px solid #cbd4e1;border-radius:10px;font:inherit;background:#fff;color:#172033}
+:root{color-scheme:light;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;background:#f3f5f9;color:#172033}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px}
+main{width:min(100%,900px)}.brand{font-size:13px;font-weight:800;letter-spacing:.16em;color:#52627a;margin:0 0 12px}
+h1{font-size:clamp(26px,5vw,36px);margin:0 0 8px}h2{font-size:20px;margin:0 0 5px}.sub{color:#65728a;margin:0 0 24px;line-height:1.55}
+.panel{background:white;border:1px solid #e2e7ef;border-radius:18px;padding:clamp(20px,5vw,32px);box-shadow:0 16px 50px #17203312}
+label{display:block;font-size:14px;font-weight:650;margin:12px 0 7px}input,select{width:100%;min-width:0;padding:13px;border:1px solid #cbd4e1;border-radius:10px;font:inherit;background:white;color:#172033}
 input:focus,select:focus{outline:3px solid #c7d7fe;border-color:#456be8}
-button{border:0;border-radius:10px;min-height:42px;padding:11px 17px;font:inherit;font-weight:750;cursor:pointer;background:#244bd6;color:#fff;transition:filter .15s,transform .15s}
-button:hover{filter:brightness(1.06)}button:active{transform:translateY(1px)}
+button{border:0;border-radius:10px;padding:13px 18px;font:inherit;font-weight:700;cursor:pointer;background:#244bd6;color:white}
 button:disabled{opacity:.55;cursor:wait}.secondary{background:#e9edf5;color:#25334b}
-a{color:#244bd6;font-weight:650;text-decoration:none}a:hover{text-decoration:underline}
-.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:16px}
-.message{min-height:20px;margin:12px 0 0;color:#a12b2b;font-size:13px}
-.hidden{display:none!important}
-.top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
-.section-heading{margin:30px 0 14px;scroll-margin-top:100px}
-.hint{color:#718096;font-size:13px;line-height:1.55;margin:5px 0 0}
-.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px}
-.full{grid-column:1/-1}
-.tenant-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px;margin-top:14px}
-.tenant-card{min-width:0;background:#fff;border:1px solid #e2e7ef;border-radius:14px;padding:18px;box-shadow:0 3px 12px #17203308}
-.tenant-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.pill{display:inline-block;padding:5px 10px;border-radius:999px;background:#edf2ff;color:#2547a5;font-size:12px;font-weight:700}
-.tenant-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:16px}
-.tenant-fields .tenant-card{background:linear-gradient(145deg,#fff,#f8faff);padding:20px}
-.tenant-fields strong{font-size:12px;color:#64748b}
-.tenant-fields h2{font-size:30px;margin:8px 0 0;color:#172b56}
-.inline-field{margin:8px 0}
-.inline-field span{display:block;font-size:12px;color:#65728a;margin-bottom:6px}
-.inline-field input,.inline-field select{padding:10px}
-.workspace-nav{position:sticky;top:0;z-index:10;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:20px -8px 10px;padding:12px 8px;background:#ffffffed;border-top:1px solid #eef1f6;border-bottom:1px solid #e5eaf2;backdrop-filter:blur(12px)}
-.workspace-nav a{display:inline-flex;align-items:center;min-height:38px;padding:8px 12px;border-radius:9px;background:#f1f4fa;color:#34435d;font-size:13px}
-.workspace-nav a:hover{background:#e7edff;color:#2147bd;text-decoration:none}
-.primary-link{display:inline-flex;align-items:center;min-height:42px;padding:10px 16px;border-radius:10px;background:#244bd6;color:white}
-.primary-link:hover{color:white;text-decoration:none;filter:brightness(1.06)}
-#portalPanel>.section-heading{padding-top:2px}
-#inventoryManager,#staffManager,#menuManager,#tableManager{scroll-margin-top:88px}
-footer{color:#7b8799;font-size:12px;margin-top:20px;text-align:center}
-@media(max-width:900px){.tenant-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:600px){body{padding:14px 12px 32px}main,body:has(#portalPanel) main{width:100%}.form-grid,.tenant-fields{grid-template-columns:1fr}.panel{padding:18px;border-radius:15px}.full{grid-column:auto}.top{align-items:flex-start}.workspace-nav{position:relative;top:auto;margin-left:-4px;margin-right:-4px}.tenant-list{grid-template-columns:1fr}}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.message{min-height:22px;margin:12px 0 0;color:#a12b2b;font-size:14px}
+.hidden{display:none!important}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.section-heading{margin:28px 0 12px}.hint{color:#718096;font-size:13px;line-height:1.5;margin:4px 0 0}
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px}.full{grid-column:1/-1}
+.tenant-list{display:grid;gap:12px;margin-top:12px}.tenant-card{border:1px solid #e2e7ef;border-radius:14px;padding:16px}
+.tenant-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.pill{display:inline-block;padding:5px 9px;border-radius:999px;background:#edf2ff;color:#2547a5;font-size:12px}
+.tenant-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 14px;margin-top:8px}.inline-field{margin:8px 0}
+.inline-field span{display:block;font-size:12px;color:#65728a;margin-bottom:6px}.inline-field input,.inline-field select{padding:10px}
+footer{color:#7b8799;font-size:12px;margin-top:18px;text-align:center}
+@media(max-width:600px){body{padding:14px}main{width:100%}.form-grid,.tenant-fields{grid-template-columns:1fr}.panel{padding:18px}.full{grid-column:auto}.top{align-items:flex-start}}
 
 /* POS touch layout */
 .pos-app{width:min(100%,900px)}.pos-menu-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -55,3 +25,23 @@ footer{color:#7b8799;font-size:12px;margin-top:20px;text-align:center}
 .pos-cart-info{display:grid;gap:5px;min-width:0}.pos-cart-info span{font-size:13px;color:#65728a}.pos-quantity{grid-column:1/-1;display:flex;align-items:center;gap:12px}.pos-quantity button{min-width:48px;min-height:44px}.pos-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px}
 .pos-summary{display:grid;gap:12px;margin-top:18px}.pos-total-row{display:flex;justify-content:space-between;gap:12px;align-items:center}.pos-grand-total{font-size:20px;border-top:1px solid #e2e7ef;padding-top:12px}
 @media(max-width:600px){.pos-menu-grid,.pos-form-grid{grid-template-columns:1fr}.pos-app{width:100%}.pos-cart-line{gap:8px}.pos-summary{padding:16px}}
+
+
+/* DineCloud workspace presentation overrides; retain base POS and auth styles */
+body:has(#portalPanel){display:block;place-items:initial;padding:28px 24px 48px;background:linear-gradient(180deg,#eef2ff 0,#f6f8fc 260px,#f6f8fc 100%)}
+body:has(#portalPanel) main{width:min(100%,1440px);margin:0 auto}
+body:has(#portalPanel) .panel{padding:clamp(22px,3vw,36px);border-radius:20px;box-shadow:0 18px 55px #1b2c4a12}
+body:has(#portalPanel) .tenant-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}
+body:has(#portalPanel) .tenant-fields{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:16px}
+body:has(#portalPanel) .tenant-fields .tenant-card{padding:20px;background:linear-gradient(145deg,#fff,#f8faff);box-shadow:0 3px 12px #17203308}
+body:has(#portalPanel) .tenant-fields h2{font-size:30px;margin-top:8px;color:#172b56}
+body:has(#portalPanel) .tenant-card{min-width:0;background:#fff;border:1px solid #e2e7ef;border-radius:14px;padding:18px;box-shadow:0 3px 12px #17203308}
+body:has(#portalPanel) .section-heading{scroll-margin-top:88px}
+body:has(#portalPanel) .workspace-nav{position:sticky;top:0;z-index:10;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:20px -8px 10px;padding:12px 8px;background:#ffffffed;border-top:1px solid #eef1f6;border-bottom:1px solid #e5eaf2;backdrop-filter:blur(12px)}
+body:has(#portalPanel) .workspace-nav a{display:inline-flex;align-items:center;min-height:38px;padding:8px 12px;border-radius:9px;background:#f1f4fa;color:#34435d;font-size:13px}
+body:has(#portalPanel) .workspace-nav a:hover{background:#e7edff;color:#2147bd;text-decoration:none}
+body:has(#portalPanel) .primary-link{display:inline-flex;align-items:center;min-height:42px;padding:10px 16px;border-radius:10px;background:#244bd6;color:#fff}
+body:has(#portalPanel) .primary-link:hover{color:#fff;text-decoration:none;filter:brightness(1.06)}
+body:has(#portalPanel) #inventoryManager,body:has(#portalPanel) #staffManager,body:has(#portalPanel) #menuManager,body:has(#portalPanel) #tableManager{scroll-margin-top:88px}
+@media(max-width:900px){body:has(#portalPanel) .tenant-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){body:has(#portalPanel){padding:14px 12px 32px}body:has(#portalPanel) main{width:100%}body:has(#portalPanel) .tenant-fields{grid-template-columns:1fr}body:has(#portalPanel) .panel{padding:18px;border-radius:15px}body:has(#portalPanel) .workspace-nav{position:relative;top:auto;margin-left:-4px;margin-right:-4px}body:has(#portalPanel) .tenant-list{grid-template-columns:1fr}}
