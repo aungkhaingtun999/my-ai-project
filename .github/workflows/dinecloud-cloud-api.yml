@@ -1,0 +1,100 @@
+name: DineCloud Cloud API Checks
+on:
+  push:
+    branches: [copilot-app-reviewed-20261223]
+    paths:
+      - 'copilot_app_reviewed/cloud_api/**'
+      - '.github/workflows/dinecloud-cloud-api.yml'
+  pull_request:
+    paths:
+      - 'copilot_app_reviewed/cloud_api/**'
+      - '.github/workflows/dinecloud-cloud-api.yml'
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check server and browser JavaScript syntax
+        run: |
+          node --check copilot_app_reviewed/cloud_api/server.js
+          node --check copilot_app_reviewed/cloud_api/restaurant-core-routes.js
+          node --check copilot_app_reviewed/cloud_api/kitchen-routes.js
+          node --check copilot_app_reviewed/cloud_api/payment-routes.js
+          node --check copilot_app_reviewed/cloud_api/split-bill-routes.js
+          node --check copilot_app_reviewed/cloud_api/cash-drawer-routes.js
+          node --check copilot_app_reviewed/cloud_api/staff-routes.js
+          node --check copilot_app_reviewed/cloud_api/inventory-routes.js
+          node --check copilot_app_reviewed/cloud_api/test/cash-drawer.test.js
+          node --check copilot_app_reviewed/cloud_api/test/payment-ledger.test.js
+          node --check copilot_app_reviewed/cloud_api/test/split-bill.test.js
+          node --check copilot_app_reviewed/cloud_api/scripts/split-bill-api-e2e.js
+          node --check copilot_app_reviewed/cloud_api/public/split-bill-core.js
+          node --check copilot_app_reviewed/cloud_api/bootstrap-owner.js
+          node --check copilot_app_reviewed/cloud_api/public/app.js
+          node --check copilot_app_reviewed/cloud_api/public/restaurant.js
+          node --check copilot_app_reviewed/cloud_api/public/pos.js
+          node --check copilot_app_reviewed/cloud_api/public/floor.js
+          node --check copilot_app_reviewed/cloud_api/public/kitchen.js
+          node --check copilot_app_reviewed/cloud_api/public/pos-core.js
+      - name: Run POS and payment ledger regression tests
+        working-directory: copilot_app_reviewed/cloud_api
+        run: npm test
+
+  postgres-api-e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: dinecloud_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d dinecloud_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: copilot_app_reviewed/cloud_api
+    env:
+      PGPASSWORD: postgres
+      TEST_ADMIN_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/dinecloud_test
+      TEST_API_DATABASE_URL: postgres://copilot_app_api:api_pass@127.0.0.1:5432/dinecloud_test
+      PLATFORM_DATABASE_URL: postgres://copilot_app_platform_login:platform_pass@127.0.0.1:5432/dinecloud_test
+      TENANT_CONTEXT_HMAC_SECRET: ci-only-tenant-context-secret-at-least-32-bytes-long
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install API dependencies
+        run: npm install --no-audit --no-fund
+      - name: Create restricted runtime and platform login roles
+        run: |
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -c "CREATE ROLE copilot_app_api LOGIN PASSWORD 'api_pass';"
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -c "CREATE ROLE copilot_app_platform_login LOGIN PASSWORD 'platform_pass';"
+      - name: Apply schema to ephemeral PostgreSQL
+        run: |
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f 001_init.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/002_restaurant_core.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/003_kitchen_display.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/004_payment_ledger.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/005_refund_ledger.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/006_split_bill_ledger.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/007_cash_drawer_shifts.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/008_control_plane_privilege_hardening.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/009_staff_provisioning_and_audit_hardening.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/010_signed_tenant_context.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/011_global_identity_access_hardening.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/012_signed_identity_assertions.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/013_inventory_foundation.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/014_inventory_suppliers_adjustments.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -f migrations/015_inventory_purchase_orders.sql
+          psql -h 127.0.0.1 -U postgres -d dinecloud_test -v ON_ERROR_STOP=1 -c 'GRANT copilot_app_platform TO copilot_app_platform_login;'
+      - name: Run real HTTP API flow against PostgreSQL
+        run: node scripts/split-bill-api-e2e.js
